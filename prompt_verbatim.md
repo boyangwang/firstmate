@@ -189,3 +189,9 @@ milestone relays is good, plus the 5 mins heartbeat pls.
 
 I will live-watch myself if I want
 ```
+
+## [14] 2026-07-14 01:15:21Z
+
+```text
+Post a concise captain-facing heartbeat digest for the two in-flight prof features (pr2-knobs-w7 = discussion length+model knobs, md-render-q2 = markdown rendering): one line per feature on current state and what changed since the last digest, read cheaply via bin/fm-crew-state.sh and the state/*.status tails. Relay any new milestone. Keep the firstmate supervision watcher armed. Keep it short and bilingual EN+ZH, plain dashes only.
+```
