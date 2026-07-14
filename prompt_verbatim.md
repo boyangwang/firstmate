@@ -64,3 +64,9 @@ For (c) List, the spec is not clear enough! So I will wait to see how you commun
 
 Don't start yet - answer my axi-lavish question
 ```
+
+## [3] 2026-07-14 00:11:47Z
+
+```text
+Oh I know now. i have the agentic skill axi-lavish installed. Not the binary. Can you check if it's the case
+```
