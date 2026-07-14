@@ -70,3 +70,11 @@ Don't start yet - answer my axi-lavish question
 ```text
 Oh I know now. i have the agentic skill axi-lavish installed. Not the binary. Can you check if it's the case
 ```
+
+## [4] 2026-07-14 00:13:49Z
+
+```text
+chrome-devtools-axi this one too! Check the status for chrome-devtools-axi
+Btw, you mentioned  /Users/claw/.agents/skills/lavish/SKILL.md
+Why not  /Users/claw/.claude/skills/ ? You are using the claude code harness
+```
