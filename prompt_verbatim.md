@@ -92,3 +92,44 @@ but how to disentangle the current situation? Since the previous agent is at a g
 
 You haven't answered this
 ```
+
+## [6] 2026-07-14 00:21:20Z
+
+```text
+1
+Exit the parked agent first -> done
+The disentangle plan -> DO IT
+既然功能 (a)——PR2 长度旋钮 + 模型切换——是你想放进 Path B(firstmate + treehouse)的两个之一,就不要先搭一个临时的平级 worktree 再迁移一次 -> YES. I follow your new scheme and do it right
+
+2
+axi-lavish axi-chrome no-mistakes gh-axi tasks-axi quota-axi
+
+you can install the above approved toolchain components. if beyond the above you must ask again. But listen.
+
+If you want to install the binary, yes, you have my green light. If you want to add the binary to path, yes, you have my green light. However, if you want to add new skills, please confirm with me first before doing it. Because skills are available to all AI agents, it adds a small cognitive burden. I install skills only sparingly and keep them gated.
+
+3
+(2) prof 是就地在 ~/Code/prof 管理，还是克隆到 firstmate/projects/prof、让 ~/Code/prof 纯粹作为你的线上/部署检出（隔离更干净——我倾向这个）
+
+-> Of course, I can allow you to create another copy, but there might be gotchas. 
+
+
+
+For example, some files might not be checked in to the remote but available locally. You might want to check on that so that you will not be missing critical files that are available but not checked in.
+
+
+
+(3) 交付方式 -> no-mistakes 全流程闸门 → PR → 你合并
+
+(4) worktree 位置：我会统一用 treehouse 池 -> YES
+
+
+
+4
+
+I can try Path B with 2 features! (a) PR2 length knob and model switch (b) markdown render
+
+
+
+For (c) List, the spec is not clear enough! So I will wait to see how you communicate product spec. That's for next batch!
+```
