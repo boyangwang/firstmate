@@ -357,3 +357,11 @@ CLAUDE.md
 prompt_verbatim.md
 web/src/pages/Consume.jsx
 ```
+
+## [32] 2026-07-14 02:16:25Z
+
+```text
+The fix I recommend: teach the hook to skip firstmate crewmate sessions. Firstmate tags each crewmate launch with a marker env (e.g. FM_CREWMATE=1), and the hook gets a one-line guard at the top: [ -n "$FM_CREWMATE" ] && exit 0. Result - crewmate worktrees never accumulate verbatim commits, feature branches/PRs stop carrying my briefs as noise, and your own-session logging is completely untouched. It is two tiny edits: one in firstmate's fm-spawn (I'd ship that through the pipeline after (a) lands, since a crewmate is in flight), and one in your hook (with your OK). I can also add a firstmate-side safety net so teardown tolerates a stray verbatim commit even if one slips through.
+
+Do it. good fix
+```
