@@ -150,3 +150,9 @@ They are approved! Because I know and trust these 3 tools. In the future you mus
 Hey I have chosen B. Didn't you see it? 
 "I can try Path B with 2 features! (a) PR2 length knob and model switch (b) markdown render"
 ```
+
+## [9] 2026-07-14 00:37:37Z
+
+```text
+gh was not there originally - i believe the gh-axi skill is also new! And it's not listed in my boyang-dev skill, right? be careful
+```
