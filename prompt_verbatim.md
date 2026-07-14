@@ -29,3 +29,38 @@ Don't start yet until I tell you to do so.
 
 Now, can you familiarize yourself with all of the environments and tools, and tell me what is the best way moving forward?
 ```
+
+## [2] 2026-07-14 00:08:57Z
+
+```text
+1
+它平常依赖的工具链一个都没装
+
+-> I DONT understand. I have lavish-axi available globally. Check again? You must answer me this before I approve anything else.
+
+2
+(b) 平级 / 放在仓库外
+这是被广泛推荐的最佳实践，也是我会统一采用的方式。
+Sure! I will follow your recommmendation
+but how to disentangle the current situation? Since the previous agent is at a good milestone of finishing the test cases and has not started the implementation—and is currently quiet and not running—why don't we abolish the wrongly nested git-worktree and then implement our best practice? 
+I don't mind using treehouse.
+
+3
+gh-axi tasks-axi quota-axi-> you can install under your scope first. no harm trying!
+no-mistakes -> If I'm not wrong, this installation will be global, so not project-scoped. But still, I can give you the green light for the installation.
+
+4
+(2) prof 是就地在 ~/Code/prof 管理，还是克隆到 firstmate/projects/prof、让 ~/Code/prof 纯粹作为你的线上/部署检出（隔离更干净——我倾向这个）
+-> Of course, I can allow you to create another copy, but there might be gotchas. 
+
+For example, some files might not be checked in to the remote but available locally. You might want to check on that so that you will not be missing critical files that are available but not checked in.
+
+(3) 交付方式 -> no-mistakes 全流程闸门 → PR → 你合并
+(4) worktree 位置：我会统一用 treehouse 池 -> YES
+
+5
+I can try Path B with 2 features! (a) PR2 length knob and model switch (b) markdown render
+For (c) List, the spec is not clear enough! So I will wait to see how you communicate product spec. That's for next batch
+
+Don't start yet - answer my axi-lavish question
+```
