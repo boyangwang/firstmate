@@ -225,3 +225,15 @@ Post a concise captain-facing heartbeat digest for the two in-flight prof featur
 ```text
 Post a concise captain-facing heartbeat digest for the two in-flight prof features (pr2-knobs-w7 = discussion length+model knobs, md-render-q2 = markdown rendering): one line per feature on current state and what changed since the last digest, read cheaply via bin/fm-crew-state.sh and the state/*.status tails. Relay any new milestone. Keep the firstmate supervision watcher armed. Keep it short and bilingual EN+ZH, plain dashes only.
 ```
+
+## [19] 2026-07-14 01:32:29Z
+
+```text
+<task-notification>
+<task-id>bl3n1sy2x</task-id>
+<tool-use-id>toolu_01H9TpJmfE7KA8QgRmDbsh7T</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-claw-Code-firstmate/566000ea-31b6-4586-b835-73818e4fd032/tasks/bl3n1sy2x.output</output-file>
+<status>completed</status>
+<summary>Background command "Re-arm supervision watcher" completed (exit code 0)</summary>
+</task-notification>
+```
