@@ -167,3 +167,11 @@ Otherwise, it will be a bit funny if the Markdown file that I upload is shown in
 
 This applies to Markdown, not PDF. However, the discussion mode changes apply to all kinds of material because AI operates in Markdown.
 ```
+
+## [11] 2026-07-14 00:49:45Z
+
+```text
+defer math, unless it's really simple
+
+Please finalize
+```
