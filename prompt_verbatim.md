@@ -156,3 +156,14 @@ Hey I have chosen B. Didn't you see it?
 ```text
 gh was not there originally - i believe the gh-axi skill is also new! And it's not listed in my boyang-dev skill, right? be careful
 ```
+
+## [10] 2026-07-14 00:42:29Z
+
+```text
+安全渲染 markdown(加消毒)
+
+-> why not add this for lecture mode too for markdown
+Otherwise, it will be a bit funny if the Markdown file that I upload is shown in the source mode in lecture mode of the reader, since we are adding it everywhere. Does that make sense?
+
+This applies to Markdown, not PDF. However, the discussion mode changes apply to all kinds of material because AI operates in Markdown.
+```
