@@ -133,3 +133,9 @@ I can try Path B with 2 features! (a) PR2 length knob and model switch (b) markd
 
 For (c) List, the spec is not clear enough! So I will wait to see how you communicate product spec. That's for next batch!
 ```
+
+## [7] 2026-07-14 00:26:06Z
+
+```text
+If you want no-mistakes skill, install it locally under ~/Code/firstmate/ scope
+```
