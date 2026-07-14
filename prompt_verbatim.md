@@ -175,3 +175,9 @@ defer math, unless it's really simple
 
 Please finalize
 ```
+
+## [12] 2026-07-14 00:59:40Z
+
+```text
+How can I get some periodic updates? It is too quiet. I'm used to watching a non-stop stream of progress.
+```
