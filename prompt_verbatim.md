@@ -139,3 +139,14 @@ For (c) List, the spec is not clear enough! So I will wait to see how you commun
 ```text
 If you want no-mistakes skill, install it locally under ~/Code/firstmate/ scope
 ```
+
+## [8] 2026-07-14 00:30:27Z
+
+```text
+1
+lavish-axi/chrome-devtools-axi/gh-axi setup hooks 
+They are approved! Because I know and trust these 3 tools. In the future you must still ask.
+2
+Hey I have chosen B. Didn't you see it? 
+"I can try Path B with 2 features! (a) PR2 length knob and model switch (b) markdown render"
+```
