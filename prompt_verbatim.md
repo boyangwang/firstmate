@@ -310,3 +310,13 @@ Post a concise captain-facing heartbeat digest for the two in-flight prof featur
 <summary>Background command "Re-arm supervision watcher after turn-end guard" completed (exit code 0)</summary>
 </task-notification>
 ```
+
+## [28] 2026-07-14 02:00:13Z
+
+```text
+1. I merged!
+2. 它们只是提示日志,不是真正的工作。同意丢弃这 2 个并回收工作区吗?(注意:每个 prof 船员都会复现这个,因为那个钩子会往每个 worktree 提交。)
+
+I want to keep this verbatim.md in repo checked in. How do you suggest we fix this so that it no longer trips us?
+3. I have a new idea for another backlog item. It is called podcast support. We'll talk about it later, but for now, just add a placeholder to backlog.
+```
