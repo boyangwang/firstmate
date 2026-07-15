@@ -695,7 +695,17 @@ validate_spawn_worktree() {  # <source> <inspect-target>
 W="fm-$ID"
 case "$BACKEND" in
   tmux)
-    SES=$(fm_backend_tmux_container_ensure)
+    if [ "$KIND" = secondmate ]; then
+      # A secondmate gets its OWN tmux session named by its id, isolated from the
+      # main firstmate's session (which container_ensure would otherwise return).
+      # Its own crewmates then inherit that session via the default current-session
+      # path, so a single session never mixes firstmate + its crewmates + a
+      # secondmate + the secondmate's crewmates. Durable across every respawn.
+      SES=$ID
+      tmux has-session -t "$SES" 2>/dev/null || tmux new-session -d -s "$SES"
+    else
+      SES=$(fm_backend_tmux_container_ensure)
+    fi
     T="$SES:$W"
     # #134 robustness (tmux): fm_backend_tmux_create_task captures a stable window
     # id and pins the window name (automatic-rename/allow-rename off) so a captain's
