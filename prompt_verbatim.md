@@ -365,3 +365,15 @@ The fix I recommend: teach the hook to skip firstmate crewmate sessions. Firstma
 
 Do it. good fix
 ```
+
+## [33] 2026-07-14 19:04:01Z
+
+```text
+"Reply with exactly the single word: READY"
+```
+
+## [34] 2026-07-14 19:05:33Z
+
+```text
+"Reply with exactly one word: WRAPPED"
+```
