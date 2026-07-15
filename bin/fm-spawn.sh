@@ -715,6 +715,16 @@ case "$BACKEND" in
     # stays $T (the name form), which is safe now that rename is disabled.
     WID=$(fm_backend_tmux_create_task "$SES" "$W" "$PROJ_ABS") || exit 1
     WT_TARGET="$WID"
+    # A secondmate's OWN window becomes the session's active one. create_task uses
+    # `new-window -d` so a crewmate never steals focus from whatever the captain is
+    # watching - right for a crewmate, wrong for the secondmate itself: on a respawn
+    # into a session that still holds its old crewmate windows, `-d` leaves a CREWMATE
+    # active, so a captain attaching to the secondmate session lands on a crewmate and
+    # types at the wrong agent (his 2026-07-15 confusion). The secondmate is the session's
+    # front door, so it owns the focus; its crewmates keep the no-steal behaviour.
+    if [ "$KIND" = secondmate ]; then
+      tmux select-window -t "$WID" 2>/dev/null || true
+    fi
     ;;
   herdr)
     # fm_backend_herdr_workspace_label resolves the target workspace from
