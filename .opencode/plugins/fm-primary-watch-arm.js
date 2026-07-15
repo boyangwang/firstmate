@@ -84,7 +84,12 @@ function effectivePaths(root) {
 async function isPrimaryRoot(root, home) {
   if (!root) return false;
   if (!existsSync(`${root}/AGENTS.md`) || !existsSync(`${root}/bin`)) return false;
-  if (existsSync(`${root}/.fm-secondmate-home`)) return false;
+  // A secondmate home carries a .fm-secondmate-home marker but IS the primary of
+  // its own home: it must arm its own watcher to supervise its own crewmates.
+  // Only a home/root MISMATCH is disqualifying (FM_HOME pointing at a DIFFERENT
+  // secondmate home than root); a secondmate's own session has root === home and
+  // is a valid primary. sessionOwnsLock() still gates arming to the session that
+  // actually owns this home's lock, so this never arms a foreign home's watcher.
   if (home && home !== root && existsSync(`${home}/.fm-secondmate-home`)) return false;
   const gitDir = await runProcess("git", ["-C", root, "rev-parse", "--git-dir"]);
   const commonDir = await runProcess("git", ["-C", root, "rev-parse", "--git-common-dir"]);
