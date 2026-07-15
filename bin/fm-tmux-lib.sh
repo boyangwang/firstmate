@@ -142,12 +142,43 @@ fm_pane_is_busy() {  # <target>
 #     not be mistaken for a delivered escalation).
 #   - fm-send fails only on "pending" (lenient: a positively-confirmed swallow),
 #     so an unreadable pane never turns a normal steer into a false error.
-fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep>
-  local target=$1 retries=$2 sleep_s=$3 i=0 state
+# fm_tmux_row_is_typed_text: 0 (true) if the composer cursor row still shows the text
+# we typed. A genuinely swallowed Enter leaves our text in the composer; a real submit
+# clears it. This tells a REAL swallow apart from a FALSE 'pending': opencode keeps the
+# composer INPUT on the left of the cursor row and right-aligns the cwd PATH on that
+# SAME row, so after a real submit the row still shows the path (input gone) - which the
+# plain composer classifier reads as 'pending' (verified 2026-07-15). The cursor sits at
+# the END of what we typed, so the TAIL of our message is the reliable needle to find on
+# the cursor row (works whether it fit on one row or wrapped to several). grep -qF keeps
+# the compare literal (the row may hold glob/regex bytes). Fail-closed: it returns true
+# (keep 'pending') unless our tail is genuinely GONE from the row, so the caller can only
+# DOWNGRADE a false pending when the text we typed is truly no longer displayed.
+fm_tmux_row_is_typed_text() {  # <target> <text> -> 0 if the row still shows our text
+  local target=$1 text=$2 cy raw row
+  [ -n "$text" ] || return 1
+  cy=$(tmux display-message -p -t "$target" '#{cursor_y}' 2>/dev/null) || return 1
+  case "$cy" in ''|*[!0-9]*) return 1 ;; esac
+  raw=$(tmux capture-pane -e -p -t "$target" -S "$cy" -E "$cy" 2>/dev/null) || return 1
+  row=$(printf '%s\n' "$raw" | fm_composer_strip_ghost)
+  [ -n "$row" ] || return 1
+  text="${text#"${text%%[![:space:]]*}"}"; text="${text%"${text##*[![:space:]]}"}"
+  [ "${#text}" -le 24 ] || text=${text: -24}
+  [ -n "$text" ] || return 1
+  printf '%s' "$row" | grep -qF -- "$text"
+}
+
+fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [<text>]
+  local target=$1 retries=$2 sleep_s=$3 text=${4:-} i=0 state
   while :; do
     tmux send-keys -t "$target" Enter 2>/dev/null || true
     sleep "$sleep_s"
     state=$(fm_tmux_composer_state "$target")
+    # Guard a FALSE 'pending': after a real submit cursor_y can land on a non-composer
+    # row (e.g. opencode's cwd path on the composer border). If that row is NOT a piece
+    # of our typed text, the message actually submitted - never misreport a swallow.
+    if [ "$state" = pending ] && [ -n "$text" ] && ! fm_tmux_row_is_typed_text "$target" "$text"; then
+      state=empty
+    fi
     [ "$state" = pending ] || { printf '%s' "$state"; return 0; }
     i=$((i + 1))
     [ "$i" -lt "$retries" ] || { printf 'pending'; return 0; }
@@ -158,5 +189,5 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle>
   local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5
   tmux send-keys -t "$target" -l "$text" 2>/dev/null || { printf 'send-failed'; return 0; }
   sleep "$settle"
-  fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s"
+  fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$text"
 }
