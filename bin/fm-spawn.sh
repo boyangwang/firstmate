@@ -329,7 +329,12 @@ launch_template() {
         printf '%s' 'codex __MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(cat __BRIEF__)"'
       fi
       ;;
-    opencode) printf '%s' 'OPENCODE_CONFIG_CONTENT='\''{"permission":{"*":"allow"}}'\'' opencode __MODELFLAG__--prompt "$(cat __BRIEF__)"' ;;
+    # --agent build PINS build mode. opencode's own default IS build (verified 1.18.1), but Tab
+    # silently toggles plan<->build in the TUI and PLAN MODE CANNOT WRITE - a mis-keyed Tab turns
+    # the agent into a read-only planner with no error, no refusal, and nothing in its status file.
+    # That cost the captain an entire night (2026-07-15): briefs landed, the pane looked busy, and
+    # it produced nothing. Pinning guarantees the START; a mid-session toggle is a separate problem.
+    opencode) printf '%s' 'OPENCODE_CONFIG_CONTENT='\''{"permission":{"*":"allow"}}'\'' opencode --agent build __MODELFLAG__--prompt "$(cat __BRIEF__)"' ;;
     pi)
       if [ "$kind" = secondmate ]; then
         printf '%s' 'pi __MODELFLAG____EFFORTFLAG__-e __PITURNEND__ -e __PIWATCH__ "$(cat __BRIEF__)"'
