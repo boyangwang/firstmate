@@ -203,6 +203,16 @@ window_kind() {
   echo unknown
 }
 
+# window_meta_field: read one arbitrary field from the meta whose window= matches
+# <w>, empty when absent. The generic sibling of window_kind/window_backend, used
+# for fields with no default worth defending (home=).
+window_meta_field() {  # <window> <field>
+  local w=$1 field=$2 meta
+  meta=$(fm_backend_meta_for_window "$w" "$STATE" 2>/dev/null || true)
+  [ -n "$meta" ] || return 0
+  grep "^$field=" "$meta" 2>/dev/null | cut -d= -f2- || true
+}
+
 # window_backend: the backend recorded in the meta whose window= matches <w>,
 # defaulting to tmux (absent backend= means tmux; the P1 compatibility
 # contract) when no matching meta carries the field, or none matches at all.
@@ -703,6 +713,25 @@ EOF
       triage_log "absorbed benign $reason"
     fi
   fi
+
+  # Layer 0: the secondmate tasking deadline. The stale backbone below cannot
+  # cover a secondmate - it exempts it (idle is healthy by charter) and its busy
+  # signature is unreliable anyway (opencode prints "esc interrupt" in plan mode,
+  # where it CANNOT WRITE). So a tasked secondmate is held to the WORK instead of
+  # the pane: fm_secondmate_tasking_stalled asks only whether it has produced any
+  # evidence of acting since firstmate routed work to it. Surfaced once per
+  # tasking; a later send writes a fresh marker and re-arms the deadline.
+  while IFS= read -r w; do
+    [ "$(window_kind "$w")" = secondmate ] || continue
+    task=$(window_to_task "$w" "$STATE")
+    home=$(window_meta_field "$w" home)
+    fm_secondmate_tasking_stalled "$task" "$STATE" "$home" || continue
+    tf="$STATE/.tasked-surfaced-$task"
+    [ -e "$tf" ] && [ "$tf" -nt "$STATE/$task.tasked" ] && continue
+    fm_wake_append stale "$w" "stale: $w secondmate tasked but silent - no status write, no delegation" || exit 1
+    : > "$tf"
+    wake "stale: $w secondmate tasked but silent (no evidence of work since tasking; check for opencode Plan mode - it cannot write)"
+  done < <(recorded_windows)
 
   # Layer 1 backbone: pane staleness. Two consecutive identical hashes with no busy
   # signature means the crewmate finished, is waiting, or is wedged. Each distinct

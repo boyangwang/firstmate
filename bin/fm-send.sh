@@ -252,4 +252,17 @@ else
   # crewmate actually working instead of the stale idle pane. FM_SEND_SETTLE=0
   # disables it. Scoped to this path only, never the shared submit core.
   [ "${FM_SEND_SETTLE:-1}" = 0 ] || sleep "${FM_SEND_SETTLE:-1}"
+
+  # Record the tasking of a secondmate so the watcher can hold it to the work,
+  # not to the send. A submit verdict proves the text was ACCEPTED; it never
+  # proves the secondmate acted on it. Without this marker a tasked-but-silent
+  # secondmate is invisible: its charter makes idleness normal, so nothing
+  # downstream can tell "resting with an empty queue" from "given work and
+  # produced nothing". The marker is what fm_secondmate_tasking_stalled measures
+  # response against, and it is written ONLY here - after a verified submit -
+  # so an unsent instruction never starts a deadline.
+  if [ "$MARK_FROM_FIRSTMATE" = 1 ] && [ -n "$TARGET_META" ]; then
+    _tasked_id=$(basename "$TARGET_META" .meta)
+    date +%s > "$STATE/$_tasked_id.tasked" 2>/dev/null || true
+  fi
 fi

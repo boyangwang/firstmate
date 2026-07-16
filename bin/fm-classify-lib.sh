@@ -96,6 +96,60 @@ status_is_paused() {  # <status-line>
   [ "$verb" = "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}" ]
 }
 
+# --- secondmate tasking deadline ---------------------------------------------
+#
+# A secondmate is idle BY CHARTER, so idleness is never evidence of trouble and
+# the stale-pane backbone deliberately exempts it. That exemption is correct with
+# an empty queue and catastrophic with outstanding work: on 2026-07-15 a tasked
+# secondmate sat in opencode PLAN MODE all night - it could not write a file, said
+# nothing, and produced nothing, while the captain slept. Nothing woke firstmate.
+#
+# This layer is the answer, and it deliberately DOES NOT LOOK AT THE PANE. Pane
+# state cannot decide this: opencode renders "esc interrupt" in plan mode, which
+# BUSY_REGEX reads as busy, so a pane-based check scores a paralysed agent as
+# healthy and working. That is why simply deleting the stale-loop exemption would
+# NOT have caught that night. Instead this measures the only thing that cannot
+# lie: work was routed at T, and by T+grace the secondmate has produced no
+# evidence of having acted.
+#
+# Evidence of acting, any one of which clears the deadline:
+#   - it wrote its status file after being tasked (it reported), or
+#   - it spawned/updated a task in its own home after being tasked (it delegated).
+# Deliberately NOT evidence: a busy-looking pane, a live process, or the send
+# itself succeeding. A message SENT is not a job STARTED.
+#
+# Cause-agnostic by design: plan mode, a wedge, a crash, a confused model, or a
+# swallowed brief all present identically as "tasked and silent", so this one
+# check covers every one of them without detecting any of them specifically.
+FM_SECONDMATE_TASK_GRACE_DEFAULT=900
+
+# 0 when a secondmate was tasked and has shown no evidence of acting within the
+# grace window. Pure filesystem reads; no pane capture, no backend call.
+fm_secondmate_tasking_stalled() {  # <task-id> <state-dir> [<home>]
+  local task=$1 state=$2 home=${3:-} tasked_f="$2/$1.tasked"
+  local tasked_at now grace m
+
+  [ -e "$tasked_f" ] || return 1          # never tasked -> resting -> healthy
+  tasked_at=$(cat "$tasked_f" 2>/dev/null || echo 0)
+  case "$tasked_at" in ''|*[!0-9]*) return 1 ;; esac
+
+  # It reported after being tasked.
+  [ -e "$state/$task.status" ] && [ "$state/$task.status" -nt "$tasked_f" ] && return 1
+
+  # It delegated after being tasked: any task meta in ITS OWN home is newer than
+  # the tasking. Its own meta lives in the PARENT home, so this cannot self-match.
+  if [ -n "$home" ] && [ -d "$home/state" ]; then
+    for m in "$home"/state/*.meta; do
+      [ -e "$m" ] || continue
+      [ "$m" -nt "$tasked_f" ] && return 1
+    done
+  fi
+
+  now=$(date +%s)
+  grace=${FM_SECONDMATE_TASK_GRACE:-$FM_SECONDMATE_TASK_GRACE_DEFAULT}
+  [ "$(( now - tasked_at ))" -ge "$grace" ]
+}
+
 # --- durable keyed decisions ------------------------------------------------
 #
 # The status stream is an append-only EVENT log. Reading it last-event-wins
