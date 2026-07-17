@@ -29,7 +29,7 @@ launch_template_baselines() {
 claude|ship|CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude --dangerously-skip-permissions __MODELFLAG____EFFORTFLAG__"$(cat __BRIEF__)"
 codex|ship|codex __MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(cat __BRIEF__)"
 codex|secondmate|codex __MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox "$(cat __BRIEF__)"
-opencode|ship|OPENCODE_CONFIG_CONTENT='{"permission":{"*":"allow"}}' opencode __MODELFLAG__--prompt "$(cat __BRIEF__)"
+opencode|ship|OPENCODE_CONFIG_CONTENT='{"permission":{"*":"allow"}}' opencode --agent build __MODELFLAG__--prompt "$(cat __BRIEF__)"
 pi|ship|pi __MODELFLAG____EFFORTFLAG__-e __PIEXT__ "$(cat __BRIEF__)"
 pi|secondmate|pi __MODELFLAG____EFFORTFLAG__-e __PITURNEND__ -e __PIWATCH__ "$(cat __BRIEF__)"
 grok|ship|grok --always-approve __MODELFLAG____EFFORTFLAG__"$(cat __BRIEF__)"
@@ -116,7 +116,7 @@ test_absent_gate_keeps_final_commands_byte_identical() {
         expected="codex --dangerously-bypass-approvals-and-sandbox -c \"notify=[\\\"bash\\\",\\\"-c\\\",\\\"touch '$state_real/$id.turn-ended'\\\"]\" \"\$(cat '$home/data/$id/brief.md')\""
         ;;
       opencode)
-        expected="OPENCODE_CONFIG_CONTENT='{\"permission\":{\"*\":\"allow\"}}' opencode --prompt \"\$(cat '$home/data/$id/brief.md')\""
+        expected="OPENCODE_CONFIG_CONTENT='{\"permission\":{\"*\":\"allow\"}}' opencode --agent build --prompt \"\$(cat '$home/data/$id/brief.md')\""
         ;;
       pi)
         expected="pi -e '$home/state/$id.pi-ext.ts' \"\$(cat '$home/data/$id/brief.md')\""
