@@ -125,7 +125,7 @@ ck "paused (external wait) suppresses" "$(healthy 'state: paused · source: pane
 ck "blocked does NOT suppress"         "$(healthy 'state: blocked · source: status-log')"   not
 ck "failed does NOT suppress"          "$(healthy 'state: failed · source: run-step')"      not
 ck "unknown does NOT suppress"         "$(healthy 'state: unknown · source: none')"         not
-ck "bare state word is accepted"       "$(healthy done)"                                    healthy
+ck "bare state word is accepted"       "$(healthy "done")"                                  healthy
 ck "empty state does NOT suppress"     "$(healthy '')"                                      not
 
 # --- fm_secondmate_child_ids ------------------------------------------------
