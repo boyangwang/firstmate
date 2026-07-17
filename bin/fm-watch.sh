@@ -307,7 +307,7 @@ autoarm_pr_polls() {
     [ -n "$task" ] || continue
     url=$(pr_autoarm_url "$STATE/$task.status" "$STATE/$task.meta" "$STATE/$task.check.sh") || continue
     [ -n "$url" ] || continue
-    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_PR_MERGEABLE_TRIES=0 \
       "$SCRIPT_DIR/fm-pr-check.sh" "$task" "$url" >/dev/null 2>&1
     rc=$?
     case "$rc" in

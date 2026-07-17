@@ -16,6 +16,9 @@
 # asynchronously and answers UNKNOWN until it finishes, so the gate polls briefly
 # (FM_PR_MERGEABLE_TRIES x FM_PR_MERGEABLE_SLEEP; both 0/1 in tests) and treats a
 # still-UNKNOWN answer as undeterminable, never as a pass it did not earn.
+# FM_PR_MERGEABLE_TRIES=0 skips the gate entirely - no gh call, no poll, no exit 3
+# - so callers that only want to arm the poll (the watcher, fm-pr-merge) stay
+# unperturbed while a plain PR-ready check keeps the default budget.
 # Usage: fm-pr-check.sh <task-id> <pr-url>
 # Exit:  0 = armed; PR is clean against its base, or its state is undeterminable
 #        3 = armed; PR CONFLICTS with its base - resolve it before review
@@ -117,8 +120,9 @@ printf 'armed: state/%s.check.sh\n' "$ID"
 FM_PR_MERGEABLE_TRIES="${FM_PR_MERGEABLE_TRIES:-5}"
 FM_PR_MERGEABLE_SLEEP="${FM_PR_MERGEABLE_SLEEP:-2}"
 case "$FM_PR_MERGEABLE_TRIES" in ''|*[!0-9]*) FM_PR_MERGEABLE_TRIES=5 ;; esac
+case "$FM_PR_MERGEABLE_SLEEP" in ''|*[!0-9]*) FM_PR_MERGEABLE_SLEEP=2 ;; esac
 MERGEABLE=UNKNOWN
-if [ -n "$WT" ] && [ -d "$WT" ] && command -v gh >/dev/null 2>&1; then
+if [ "$FM_PR_MERGEABLE_TRIES" -gt 0 ] && [ -n "$WT" ] && [ -d "$WT" ] && command -v gh >/dev/null 2>&1; then
   i=0
   while [ "$i" -lt "$FM_PR_MERGEABLE_TRIES" ]; do
     MERGEABLE=$(cd "$WT" && gh pr view "$URL" --json mergeable -q .mergeable 2>/dev/null || echo UNKNOWN)
