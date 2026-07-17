@@ -36,6 +36,12 @@
 #                          unsafe state checks were refused without execution
 #   heartbeat              fleet-scan backstop found an unsurfaced captain-relevant
 #                          status, unless afk is active
+# Two model-independent safety sweeps run on the slow-check cadence and are owned
+# (documented) by fm-classify-lib.sh: PR merge auto-arm (arm merge detection for
+# any task that reported a PR but has no poll yet, then refresh the clone on a
+# detected merge) and the secondmate progress deadline (surface a working
+# secondmate whose own home shows no progress within the grace, unless a child
+# crewmate is genuinely working).
 # For normal supervision, resume the session-start primary-harness protocol
 # after each printed reason. Direct duplicate invocations of this script still
 # no-op through the watcher singleton lock.
@@ -254,6 +260,74 @@ recorded_windows() {
     seen="$seen|$w|"
     printf '%s\n' "$w"
   done
+}
+
+# Home (isolated FM_HOME) recorded for a kind=secondmate window. Empty when no
+# matching meta carries home=.
+secondmate_home_of() {  # <window>
+  local w=$1 meta
+  meta=$(fm_backend_meta_for_window "$w" "$STATE" 2>/dev/null || true)
+  [ -n "$meta" ] || return 0
+  grep '^home=' "$meta" 2>/dev/null | tail -1 | cut -d= -f2- || true
+}
+
+# Busy-child probe for the secondmate progress alarm. 0 iff any child crewmate
+# in the secondmate's OWN home reports working via fm-crew-state - a running
+# no-mistakes step OR a busy pane - which IS progress even when the secondmate
+# wrote no status of its own. Cross-home safe: fm-crew-state resolves each child
+# in its own home through FM_HOME/FM_STATE_OVERRIDE. Bounded: a handful of
+# children, only on the slow stale sweep. See the busy-child exemption doc in
+# fm-classify-lib.sh; this is the concrete probe classify-lib's alarm calls.
+secondmate_has_active_child() {  # <home>
+  local home=$1 id line st
+  [ -n "$home" ] && [ -d "$home/state" ] || return 1
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    line=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+      "$SCRIPT_DIR/fm-crew-state.sh" "$id" 2>/dev/null) || continue
+    st=${line#state: }; st=${st%% *}
+    [ "$st" = working ] && return 0
+  done < <(fm_secondmate_child_ids "$home")
+  return 1
+}
+# Point classify-lib's progress alarm at the real busy-child probe above.
+FM_SECONDMATE_CHILD_ACTIVE_PROBE=secondmate_has_active_child
+
+# Arm merge detection for any in-flight task that reported a PR but has no poll
+# yet - self-healing over already-open PRs, model-independently (see the
+# merge-autodetect doc in fm-classify-lib.sh). Skips secondmate windows (their
+# own home's watcher arms their children). Never wakes; the armed poll surfaces
+# the merge later through the normal check path. fm-pr-check exits 3 when the PR
+# already conflicts, which is still an armed poll, so 0 and 3 both count as armed.
+autoarm_pr_polls() {
+  local w task url rc
+  while IFS= read -r w; do
+    [ "$(window_kind "$w")" = secondmate ] && continue
+    task=$(window_to_task "$w" "$STATE")
+    [ -n "$task" ] || continue
+    url=$(pr_autoarm_url "$STATE/$task.status" "$STATE/$task.meta" "$STATE/$task.check.sh") || continue
+    [ -n "$url" ] || continue
+    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+      "$SCRIPT_DIR/fm-pr-check.sh" "$task" "$url" >/dev/null 2>&1
+    rc=$?
+    case "$rc" in
+      0|3) triage_log "auto-armed merge poll: $task $url" ;;
+      *)   triage_log "auto-arm merge poll failed (rc=$rc): $task $url" ;;
+    esac
+  done < <(recorded_windows)
+}
+
+# On a detected merge, refresh this home's clone of the task's project through
+# the guarded fleet-sync path, so the clone lands the merge even if the agent
+# never runs teardown (see the merge-autodetect doc in fm-classify-lib.sh).
+# fleet-sync never forces or discards; it is the same refresh bootstrap and
+# teardown already run.
+refresh_clone_after_merge() {  # <task-id>
+  local id=$1 proj
+  proj=$(grep '^project=' "$STATE/$id.meta" 2>/dev/null | tail -1 | cut -d= -f2- || true)
+  [ -n "$proj" ] || return 0
+  FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-fleet-sync.sh" "$proj" >/dev/null 2>&1 || true
+  triage_log "refreshed clone after merge: $id ($proj)"
 }
 
 # Exit reporting a wake. Consecutive heartbeats with no other wake in between
@@ -736,6 +810,11 @@ while :; do
   # never run until the fleet went quiet. Checks are due only every
   # CHECK_INTERVAL, so most cycles skip this block and fall straight through.
   if [ "$(age_of "$STATE/.last-check")" -ge "$CHECK_INTERVAL" ]; then
+    # First, arm merge detection for any task that reported a PR but has no poll
+    # yet. Model-independent (does not rely on firstmate having run fm-pr-check),
+    # self-healing over already-open PRs, and placed before the poll loop so a
+    # freshly-armed check.sh is polled in the same sweep. See fm-classify-lib.sh.
+    autoarm_pr_polls
     rejected_checks=
     for c in "$STATE"/*.check.sh; do
       [ -e "$c" ] || continue
@@ -757,6 +836,10 @@ while :; do
           number=$FM_PR_DATA_NUMBER
           run_check_capture "$SCRIPT_DIR/fm-pr-poll.sh" --validated "$url" "$owner" "$repo" "$number" || exit 1
           out=$FM_CHECK_RESULT
+          # A merge poll speaks only to report a merge, so any output here is
+          # "merged": refresh this home's clone now, before the wake, so the
+          # merge lands even if the agent never runs teardown.
+          [ -n "$out" ] && refresh_clone_after_merge "$id"
         elif fm_custom_check_snapshot_prepare "$STATE" "$id"; then
           custom_snapshot=$FM_CUSTOM_CHECK_SNAPSHOT
           run_check_capture "$custom_snapshot" || exit 1
@@ -858,6 +941,31 @@ EOF
     fm_wake_append stale "$w" "stale: $w secondmate tasked but silent - no status write, no delegation" || exit 1
     : > "$tf"
     wake "stale: $w secondmate tasked but silent (no evidence of work since tasking; check for opencode Plan mode - it cannot write)"
+  done < <(recorded_windows)
+
+  # Secondmate progress deadline. The pane-staleness backbone below exempts
+  # kind=secondmate outright (an idle secondmate is healthy by charter), so a
+  # secondmate that started work, delegated to crewmates, and THEN wedged is
+  # invisible to it: nothing in its own home moves and its pane is exempt.
+  # fm_secondmate_progress_alarm asks only whether anything in the secondmate's
+  # OWN home moved (meta/status/turn-end) within the grace, and suppresses the
+  # alarm when a child crewmate is genuinely working (the busy-child exemption).
+  # Fires only when it HAS work, so an idle secondmate stays healthy and the
+  # charter exemption is untouched. Re-surfaced once per fresh stall. The rule and
+  # its exemptions are owned by fm-classify-lib.sh; this is the surface point.
+  while IFS= read -r w; do
+    [ "$(window_kind "$w")" = secondmate ] || continue
+    task=$(window_to_task "$w" "$STATE")
+    home=$(secondmate_home_of "$w")
+    if fm_secondmate_progress_alarm "$task" "$STATE" "$home"; then
+      pf="$STATE/.progress-surfaced-$task"
+      [ -e "$pf" ] && continue
+      fm_wake_append stale "$w" "stale: $w secondmate has work in flight but nothing in its home has moved - possible wedge" || exit 1
+      : > "$pf"
+      wake "stale: $w secondmate has work in flight but nothing in its home has moved (no progress within the grace; its crewmates may be wedged - inspect them, not just the secondmate)"
+    else
+      rm -f "$STATE/.progress-surfaced-$task"
+    fi
   done < <(recorded_windows)
 
   # Layer 1 backbone: pane staleness. Two consecutive identical hashes with no busy

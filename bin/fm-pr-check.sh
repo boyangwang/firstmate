@@ -3,7 +3,22 @@
 # exact pr_head=<sha> when available, then atomically arm a static merge poll.
 # The watcher check source is byte-for-byte bin/fm-pr-poll.sh; task and PR data
 # live only in a private sidecar and are never interpolated into shell source.
+#
+# It also GATES on mergeability, because this script runs at exactly the moment
+# firstmate is about to tell the captain a PR is ready to review, and a
+# conflicted PR is not ready: the captain must never be the one who discovers a
+# conflict. Conflicts here are routine and largely self-inflicted - no-mistakes'
+# document step writes shared docs, so two tasks running concurrently in one repo
+# can collide there even when their product code never overlaps. The meta and the
+# poll are recorded FIRST and unconditionally, so a conflict never costs the
+# recorded pr=/pr_head= that teardown's landed-work check depends on; only the
+# "ready for review" claim is blocked, via exit 3. GitHub computes mergeability
+# asynchronously and answers UNKNOWN until it finishes, so the gate polls briefly
+# (FM_PR_MERGEABLE_TRIES x FM_PR_MERGEABLE_SLEEP; both 0/1 in tests) and treats a
+# still-UNKNOWN answer as undeterminable, never as a pass it did not earn.
 # Usage: fm-pr-check.sh <task-id> <pr-url>
+# Exit:  0 = armed; PR is clean against its base, or its state is undeterminable
+#        3 = armed; PR CONFLICTS with its base - resolve it before review
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,3 +106,40 @@ fm_pr_poll_publish_prepared || {
   exit 1
 }
 printf 'armed: state/%s.check.sh\n' "$ID"
+
+# --- mergeability gate ------------------------------------------------------
+# The poll and pr=/pr_head= are now recorded regardless of what follows. Only the
+# "ready for review" claim is gated: a CONFLICTING PR exits 3 so firstmate never
+# tells the captain a conflicted PR is ready. A clean or undeterminable PR exits 0
+# silently; the conflict banner is the only output, so the arming contract above
+# is unchanged for every existing caller. GitHub answers UNKNOWN (not yet
+# computed) until it resolves, so poll rather than trust the first read.
+FM_PR_MERGEABLE_TRIES="${FM_PR_MERGEABLE_TRIES:-5}"
+FM_PR_MERGEABLE_SLEEP="${FM_PR_MERGEABLE_SLEEP:-2}"
+case "$FM_PR_MERGEABLE_TRIES" in ''|*[!0-9]*) FM_PR_MERGEABLE_TRIES=5 ;; esac
+MERGEABLE=UNKNOWN
+if [ -n "$WT" ] && [ -d "$WT" ] && command -v gh >/dev/null 2>&1; then
+  i=0
+  while [ "$i" -lt "$FM_PR_MERGEABLE_TRIES" ]; do
+    MERGEABLE=$(cd "$WT" && gh pr view "$URL" --json mergeable -q .mergeable 2>/dev/null || echo UNKNOWN)
+    [ -n "$MERGEABLE" ] || MERGEABLE=UNKNOWN
+    [ "$MERGEABLE" = UNKNOWN ] || break
+    i=$((i + 1))
+    [ "$i" -lt "$FM_PR_MERGEABLE_TRIES" ] || break
+    sleep "$FM_PR_MERGEABLE_SLEEP"
+  done
+fi
+
+if [ "$MERGEABLE" = CONFLICTING ]; then
+  cat >&2 <<EOF
+PR CONFLICTS WITH ITS BASE - NOT READY FOR THE CAPTAIN
+  $URL
+  Do not tell the captain this is ready to review; the captain must never be the
+  one who finds a conflict. Steer the CREWMATE to fetch, rebase onto the base
+  branch, resolve, re-run the suite to prove the rebase broke nothing, and
+  force-push its own branch. Never resolve it yourself - that is a write to a
+  project. The merge poll and pr= are already recorded; this exit blocks only the
+  ready-for-review claim.
+EOF
+  exit 3
+fi

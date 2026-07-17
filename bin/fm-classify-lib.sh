@@ -424,3 +424,145 @@ scan_captain_relevant_statuses() {  # <state>
   done
   return 0
 }
+
+# --- secondmate progress deadline (continuation supervision) ----------------
+#
+# ONE-OWNER doc for the secondmate progress-stall rule and its busy-child
+# exemption. The stale backbone exempts kind=secondmate outright (an idle
+# secondmate is healthy by charter), so a secondmate that starts work, delegates
+# to crewmates, and THEN wedges - with its children stuck - is invisible:
+# nothing in its own home moves and the charter exemption silences its pane.
+# Observed repeatedly: 40+ minutes of silence with crewmates in flight, surfaced
+# by the captain rather than by supervision.
+#
+# Progress = something in the secondmate's OWN home moved: a task meta (it
+# spawned or re-spawned a crewmate), a task status write (a crewmate reported a
+# phase), or a turn-end marker (a crewmate completed a turn - the frequent one).
+# Deliberately NOT progress: watcher internals (.last-watcher-beat and other
+# dotfiles), which tick whether or not any work happens and would let a wedge
+# look alive forever. Deliberately NOT the pane: the pane lies (opencode's plan
+# mode prints "esc interrupt" where it cannot write).
+#
+# Scoped so idleness stays healthy: it fires ONLY when the home holds at least
+# one task meta. An empty queue is a resting state and never alarms - this ADDS
+# coverage for a WORKING secondmate and never re-litigates the charter exemption,
+# which is right for an idle one and was only ever wrong for a working one.
+FM_SECONDMATE_PROGRESS_GRACE_DEFAULT=1800
+
+# mtime in epoch seconds, portable across BSD/GNU stat (same shape as
+# fm_path_mtime in fm-wake-lib.sh; kept local so this lib stays standalone).
+fm_classify_mtime() {  # <path>
+  if [ "$(uname)" = Darwin ]; then
+    stat -f %m "$1" 2>/dev/null
+  else
+    stat -c %Y "$1" 2>/dev/null
+  fi
+}
+
+# 0 when a secondmate has work in flight in its own home but nothing there has
+# moved within the progress grace. Pure filesystem reads; no pane capture, no
+# backend call. Returns 1 (healthy) when it has no work, when work is moving, or
+# when the home cannot be read (never invent an alarm from an unreadable home).
+# Positional args are <task-id> <state-dir> <home>; only the home is read (the
+# id/state keep the signature parallel to the pane-stale callers).
+fm_secondmate_progress_stalled() {  # <task-id> <state-dir> <home>
+  local home=${3:-} newest=0 have_work=1 now grace f mt
+  [ -n "$home" ] && [ -d "$home/state" ] || return 1   # no home to read -> cannot judge
+  for f in "$home"/state/*.meta; do
+    [ -e "$f" ] || continue
+    have_work=0
+  done
+  [ "$have_work" -eq 0 ] || return 1                   # empty queue -> resting -> healthy
+  for f in "$home"/state/*.meta "$home"/state/*.status "$home"/state/*.turn-ended; do
+    [ -e "$f" ] || continue
+    mt=$(fm_classify_mtime "$f")
+    case "$mt" in ''|*[!0-9]*) continue ;; esac
+    [ "$mt" -gt "$newest" ] && newest=$mt
+  done
+  [ "$newest" -gt 0 ] || return 1                      # nothing readable -> do not guess
+  now=$(date +%s)
+  grace=${FM_SECONDMATE_PROGRESS_GRACE:-$FM_SECONDMATE_PROGRESS_GRACE_DEFAULT}
+  [ "$(( now - newest ))" -ge "$grace" ]
+}
+
+# Print one child crewmate task id per line from a secondmate's OWN home: every
+# state/*.meta whose kind is not secondmate. Pure filesystem read; used by the
+# busy-child exemption to find the crewmates a wedged-looking secondmate may
+# actually be waiting on.
+fm_secondmate_child_ids() {  # <home>
+  local home=${1:-} f kind id
+  [ -n "$home" ] && [ -d "$home/state" ] || return 0
+  for f in "$home"/state/*.meta; do
+    [ -e "$f" ] || continue
+    kind=$(grep '^kind=' "$f" 2>/dev/null | tail -1 | cut -d= -f2- || true)
+    [ "$kind" = secondmate ] && continue
+    id=$(basename "$f"); id=${id%.meta}
+    printf '%s\n' "$id"
+  done
+}
+
+# The busy-child probe used by the progress alarm. Given the secondmate's home,
+# 0 iff at least one child crewmate is actively working. Overridable so the
+# watcher supplies its authoritative fm-crew-state-based probe (which sees a
+# running no-mistakes step OR a busy pane) and tests stub it. The standalone
+# default reports "no active child", because this lib cannot probe live panes or
+# runs; the watcher ALWAYS overrides it. Named indirection keeps the alarm
+# decision in one testable place.
+# shellcheck disable=SC2329 # Invoked indirectly via $FM_SECONDMATE_CHILD_ACTIVE_PROBE.
+_fm_secondmate_no_active_child() { return 1; }
+
+# 0 (ALARM) iff the secondmate has work in flight, nothing in its home moved
+# within the grace, AND no child crewmate is actively working. The busy-child
+# exemption is the false-positive fix: a child mid-run or mid-generation IS
+# progress even when the secondmate itself wrote no status, and alarming then is
+# noise that erodes trust (it fired 3x in one session on a healthy secondmate
+# whose crewmate was running a long pipeline). Idle stays healthy via the
+# empty-queue exemption inside fm_secondmate_progress_stalled. The busy-child
+# probe is FM_SECONDMATE_CHILD_ACTIVE_PROBE (default: no active child, since this
+# standalone lib cannot probe live panes); the watcher overrides it with its
+# authoritative fm-crew-state-based probe.
+fm_secondmate_progress_alarm() {  # <task-id> <state-dir> <home>
+  local home=${3:-}
+  fm_secondmate_progress_stalled "$@" || return 1
+  "${FM_SECONDMATE_CHILD_ACTIVE_PROBE:-_fm_secondmate_no_active_child}" "$home" && return 1
+  return 0
+}
+
+# --- model-independent PR merge auto-arm -------------------------------------
+#
+# ONE-OWNER doc for the merge-autodetect rule. A home detects a PR merge only if
+# its watcher has an armed merge poll (state/<id>.check.sh plus a recorded pr= in
+# meta), which historically existed ONLY when firstmate remembered to run
+# fm-pr-check.sh. A harness that never runs it (e.g. a secondmate) was
+# structurally blind to merges: its clone went stale and stale PRs piled up. The
+# fix moves arming into the watcher (bin/fm-watch.sh autoarm_pr_polls), which on
+# every slow-poll sweep arms any in-flight task that REPORTED a PR but has no
+# poll yet - self-healing over already-open PRs, not just freshly-reported ones -
+# and, on a detected merge, refreshes this home's clone through fm-fleet-sync.sh
+# (bin/fm-watch.sh refresh_clone_after_merge). No reliance on the model
+# remembering. The two functions below are the pure decision core.
+
+# Print the FIRST GitHub PR URL a task's status stream reported, else nothing.
+# The PR-ready signal always carries the canonical PR URL
+# (https://github.com/<owner>/<repo>/pull/<n>), so one grep recovers it whatever
+# words surround it ("done: PR <url> checks green", "PR ready ... <url>"). Pure
+# read.
+status_reported_pr_url() {  # <status-file>
+  local f=${1:-}
+  [ -f "$f" ] || return 0
+  grep -oE 'https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*' "$f" 2>/dev/null | head -1
+}
+
+# Print the PR URL and return 0 when a task needs its merge poll armed: its
+# status reported a PR but no poll is armed yet - neither a recorded pr= in
+# <meta-file> nor an existing <check-file>. Return 1 (print nothing) when no PR
+# was reported or the poll is already armed. Pure reads; the watcher acts on a 0
+# by invoking fm-pr-check.sh <id> <url>.
+pr_autoarm_url() {  # <status-file> <meta-file> <check-file>
+  local status=${1:-} meta=${2:-} check=${3:-} url
+  [ -n "$check" ] && [ -e "$check" ] && return 1                    # already armed
+  [ -n "$meta" ] && [ -f "$meta" ] && grep -q '^pr=' "$meta" 2>/dev/null && return 1
+  url=$(status_reported_pr_url "$status")
+  [ -n "$url" ] || return 1
+  printf '%s' "$url"
+}

@@ -34,6 +34,14 @@ FM_TEST_LIB_SOURCED=1
 # strips this to verify real refusal.
 export FM_GATE_REFUSE_BYPASS=1
 
+# Keep fm-pr-check.sh's mergeability gate instant under test. In production it
+# polls GitHub's asynchronously-computed `mergeable` (FM_PR_MERGEABLE_TRIES x
+# FM_PR_MERGEABLE_SLEEP); a fake gh reports UNKNOWN forever, so without this the
+# poll would add its full sleep budget to every test that arms a PR. One try, no
+# sleep still exercises the gate (a stub returning CONFLICTING still exits 3).
+export FM_PR_MERGEABLE_TRIES=1
+export FM_PR_MERGEABLE_SLEEP=0
+
 # Resolve the repo root from this library's own location. Consumed by sourcing
 # test files, not by this library, so it reads as "unused" here.
 # shellcheck disable=SC2034

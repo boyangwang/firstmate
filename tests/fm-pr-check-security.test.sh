@@ -66,6 +66,7 @@ SH
 printf '%s\n' "$*" >> "$FM_TEST_GH_LOG"
 case " $* " in
   *" headRefOid "*) printf '%s\n' "${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}" ;;
+  *" mergeable "*) printf '%s\n' "${FM_TEST_GH_MERGEABLE:-UNKNOWN}" ;;
   *" state "*)
     [ "${FM_TEST_GH_FAIL:-0}" = 0 ] || exit 1
     [ "${FM_TEST_GH_SLEEP:-0}" = 0 ] || sleep "$FM_TEST_GH_SLEEP"
@@ -2678,9 +2679,83 @@ SH
   pass "teardown removes safe poll artifacts and refuses quarantine-directory symlinks without traversal"
 }
 
+test_mergeability_gate() {
+  local dir rc
+  # A CONFLICTING PR is not ready for the captain: exit 3, with the poll and
+  # pr= recorded anyway so teardown's landed-work check still works.
+  dir=$(make_case mergeability-conflict)
+  write_task_meta "$dir"
+  set +e
+  FM_TEST_GH_MERGEABLE=CONFLICTING run_check_entry "$dir" task-a https://github.com/o/r/pull/8 \
+    > "$dir/stdout" 2> "$dir/stderr"
+  rc=$?
+  set -e
+  expect_code 3 "$rc" "conflicting PR must exit 3"
+  grep -q 'CONFLICTS' "$dir/stderr" || fail "conflict banner not emitted on stderr"
+  grep -qxF 'pr=https://github.com/o/r/pull/8' "$dir/home/state/task-a.meta" \
+    || fail "conflict blocked arming (pr= not recorded)"
+  fm_pr_poll_artifacts_valid "$dir/home/state" task-a "$POLL" \
+    || fail "conflict blocked the merge poll from being armed"
+
+  # A clean PR exits 0 with no extra output, so every existing arming caller is
+  # unchanged.
+  dir=$(make_case mergeability-clean)
+  write_task_meta "$dir"
+  set +e
+  FM_TEST_GH_MERGEABLE=MERGEABLE run_check_entry "$dir" task-a https://github.com/o/r/pull/9 \
+    > "$dir/stdout" 2> "$dir/stderr"
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "clean PR must exit 0"
+  [ ! -s "$dir/stderr" ] || fail "clean PR wrote to stderr"
+
+  # An undeterminable answer never becomes a pass we did not earn, but it does
+  # not block either (the caller confirms before telling the captain).
+  dir=$(make_case mergeability-unknown)
+  write_task_meta "$dir"
+  set +e
+  FM_TEST_GH_MERGEABLE=UNKNOWN run_check_entry "$dir" task-a https://github.com/o/r/pull/10 \
+    > "$dir/stdout" 2> "$dir/stderr"
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "undeterminable PR must exit 0"
+
+  pass "mergeability gate blocks only a conflicting PR (exit 3) and arms the poll regardless"
+}
+
+test_watcher_autoarms_reported_pr() {
+  local dir rc
+  # A task reported a PR but never had its merge poll armed (the exact
+  # secondmate-blindness failure). The watcher must arm it itself on a scan.
+  dir=$(make_case watcher-autoarm)
+  write_task_meta "$dir"
+  printf 'working: implementing\ndone: PR https://github.com/o/r/pull/5 checks green\n' \
+    > "$dir/home/state/task-a.status"
+  [ ! -e "$dir/home/state/task-a.check.sh" ] || fail "fixture already had a merge poll"
+  assert_no_grep '^pr=' "$dir/home/state/task-a.meta" "fixture already recorded a pr="
+
+  set +e
+  # OPEN state so the armed poll reports no merge; mergeable UNKNOWN so the gate
+  # stays silent. We assert only the arming side effect, so any exit is fine.
+  FM_TEST_GH_STATE=OPEN run_watcher_bounded "$dir/home" "$dir/fakebin" \
+    > "$dir/watch.out" 2> "$dir/watch.err"
+  rc=$?
+  set -e
+
+  [ -e "$dir/home/state/task-a.check.sh" ] \
+    || fail "watcher did not auto-arm a merge poll for a reported PR"
+  grep -qxF 'pr=https://github.com/o/r/pull/5' "$dir/home/state/task-a.meta" \
+    || fail "watcher auto-arm did not record the canonical pr="
+  fm_pr_poll_artifacts_valid "$dir/home/state" task-a "$POLL" \
+    || fail "watcher auto-arm published an invalid merge poll"
+  pass "watcher auto-arms merge detection for a reported-but-unarmed PR"
+}
+
 test_parser_matrix
 test_invalid_entrypoints_have_zero_side_effects
 test_valid_recording_and_merge_derivation
+test_mergeability_gate
+test_watcher_autoarms_reported_pr
 test_rejected_metacharacter_bytes_are_inert
 test_static_poll_contract
 test_atomic_interruption_leaves_no_partial_artifact
