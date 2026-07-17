@@ -2742,6 +2742,14 @@ test_watcher_autoarms_reported_pr() {
   rc=$?
   set -e
 
+  # The watcher-freeze fix backgrounds the autoarm fm-pr-check.sh call, so the
+  # arm side effects appear ASYNCHRONOUSLY and survive the bounded watcher's
+  # termination. Wait (up to ~5s) for the check.sh to land before asserting.
+  local waited=0
+  while [ ! -e "$dir/home/state/task-a.check.sh" ] && [ "$waited" -lt 50 ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
   [ -e "$dir/home/state/task-a.check.sh" ] \
     || fail "watcher did not auto-arm a merge poll for a reported PR"
   grep -qxF 'pr=https://github.com/o/r/pull/5' "$dir/home/state/task-a.meta" \
