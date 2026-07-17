@@ -298,8 +298,10 @@ FM_SECONDMATE_CHILD_ACTIVE_PROBE=secondmate_has_active_child
 # yet - self-healing over already-open PRs, model-independently (see the
 # merge-autodetect doc in fm-classify-lib.sh). Skips secondmate windows (their
 # own home's watcher arms their children). Never wakes; the armed poll surfaces
-# the merge later through the normal check path. fm-pr-check exits 3 when the PR
-# already conflicts, which is still an armed poll, so 0 and 3 both count as armed.
+# the merge later through the normal check path. This call sets
+# FM_PR_MERGEABLE_TRIES=0, which disables the mergeability gate, so fm-pr-check
+# never exits 3 here; exit 0 is the only success. The 3 in the case arm below is
+# defensive only - kept harmless in case the gate is ever enabled on this path.
 autoarm_pr_polls() {
   local w task url rc
   while IFS= read -r w; do
@@ -323,12 +325,23 @@ autoarm_pr_polls() {
 # never runs teardown (see the merge-autodetect doc in fm-classify-lib.sh).
 # fleet-sync never forces or discards; it is the same refresh bootstrap and
 # teardown already run.
+# Launched in the BACKGROUND: fm-fleet-sync's `git fetch origin --prune` has no
+# internal timeout, so a stalled network could otherwise freeze this singleton
+# watcher loop (no wakes, no stall detection, no checks) until TCP gives up.
+# bootstrap backgrounds fleet-sync for the same reason; `timeout` is not portable
+# to the macOS base so backgrounding is the portable guard.
+# A merged PR's check.sh persists until teardown, so this fires every slow-poll
+# sweep. A once-per-detection marker launches fleet-sync at most once per merge,
+# preventing a background-process pileup on a persistently-slow network.
 refresh_clone_after_merge() {  # <task-id>
-  local id=$1 proj
+  local id=$1 proj marker
   proj=$(grep '^project=' "$STATE/$id.meta" 2>/dev/null | tail -1 | cut -d= -f2- || true)
   [ -n "$proj" ] || return 0
-  FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-fleet-sync.sh" "$proj" >/dev/null 2>&1 || true
-  triage_log "refreshed clone after merge: $id ($proj)"
+  marker="$STATE/.merge-refreshed-$id"
+  [ -e "$marker" ] && return 0
+  : > "$marker"
+  FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-fleet-sync.sh" "$proj" >/dev/null 2>&1 &
+  triage_log "launched clone refresh after merge: $id ($proj)"
 }
 
 # Exit reporting a wake. Consecutive heartbeats with no other wake in between
