@@ -300,23 +300,33 @@ FM_SECONDMATE_CHILD_ACTIVE_PROBE=secondmate_has_active_child
 # own home's watcher arms their children). Never wakes; the armed poll surfaces
 # the merge later through the normal check path. This call sets
 # FM_PR_MERGEABLE_TRIES=0, which disables the mergeability gate, so fm-pr-check
-# never exits 3 here; exit 0 is the only success. The 3 in the case arm below is
-# defensive only - kept harmless in case the gate is ever enabled on this path.
+# only makes the first (headRefOid) gh call, not the second (mergeability) one.
+# Launched in the BACKGROUND: that first `gh pr view` has no internal timeout, so
+# a stalled network could otherwise freeze this singleton watcher loop (no wakes,
+# no stall detection, no checks) until TCP gives up - the same freeze
+# refresh_clone_after_merge backgrounds fleet-sync to avoid. `timeout` is not
+# portable to the macOS base, so backgrounding is the portable guard.
+# An in-flight PID marker guards against a background-process pileup on a
+# persistently-stalled network: a fresh fm-pr-check is not spawned for a task
+# while a prior autoarm process for it is still running. The marker self-clears
+# when that process exits, so re-arming resumes normally (and pr_autoarm_url
+# self-disarms for good once check.sh exists or meta records pr=).
 autoarm_pr_polls() {
-  local w task url rc
+  local w task url marker prev
   while IFS= read -r w; do
     [ "$(window_kind "$w")" = secondmate ] && continue
     task=$(window_to_task "$w" "$STATE")
     [ -n "$task" ] || continue
     url=$(pr_autoarm_url "$STATE/$task.status" "$STATE/$task.meta" "$STATE/$task.check.sh") || continue
     [ -n "$url" ] || continue
-    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_PR_MERGEABLE_TRIES=0 \
-      "$SCRIPT_DIR/fm-pr-check.sh" "$task" "$url" >/dev/null 2>&1
-    rc=$?
-    case "$rc" in
-      0|3) triage_log "auto-armed merge poll: $task $url" ;;
-      *)   triage_log "auto-arm merge poll failed (rc=$rc): $task $url" ;;
-    esac
+    marker="$STATE/.autoarm-inflight-$task"
+    prev=$(cat "$marker" 2>/dev/null || true)
+    if [ -n "$prev" ] && kill -0 "$prev" 2>/dev/null; then continue; fi
+    { FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_PR_MERGEABLE_TRIES=0 \
+        "$SCRIPT_DIR/fm-pr-check.sh" "$task" "$url" >/dev/null 2>&1
+      rm -f "$marker" 2>/dev/null || true; } &
+    echo $! > "$marker" 2>/dev/null || true
+    triage_log "auto-armed merge poll (launched): $task $url"
   done < <(recorded_windows)
 }
 
