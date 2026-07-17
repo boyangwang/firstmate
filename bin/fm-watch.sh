@@ -271,26 +271,27 @@ secondmate_home_of() {  # <window>
   grep '^home=' "$meta" 2>/dev/null | tail -1 | cut -d= -f2- || true
 }
 
-# Busy-child probe for the secondmate progress alarm. 0 iff any child crewmate
-# in the secondmate's OWN home reports working via fm-crew-state - a running
-# no-mistakes step OR a busy pane - which IS progress even when the secondmate
-# wrote no status of its own. Cross-home safe: fm-crew-state resolves each child
-# in its own home through FM_HOME/FM_STATE_OVERRIDE. Bounded: a handful of
-# children, only on the slow stale sweep. See the busy-child exemption doc in
-# fm-classify-lib.sh; this is the concrete probe classify-lib's alarm calls.
+# Healthy-child probe for the secondmate progress alarm. 0 iff any child crewmate
+# in the secondmate's OWN home is in a healthy or waiting state via fm-crew-state
+# - working (a running no-mistakes step OR a busy pane), or parked/done/paused (it
+# finished its run and is waiting on captain/CI/merge). Either way the subtree is
+# healthy, not wedged, even when the secondmate wrote no status of its own.
+# Cross-home safe: fm-crew-state resolves each child in its own home through
+# FM_HOME/FM_STATE_OVERRIDE. Bounded: a handful of children, only on the slow
+# stale sweep. State-set classification is fm_child_state_is_healthy (one owner in
+# fm-classify-lib.sh); this is the concrete probe classify-lib's alarm calls.
 secondmate_has_active_child() {  # <home>
-  local home=$1 id line st
+  local home=$1 id line
   [ -n "$home" ] && [ -d "$home/state" ] || return 1
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     line=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
       "$SCRIPT_DIR/fm-crew-state.sh" "$id" 2>/dev/null) || continue
-    st=${line#state: }; st=${st%% *}
-    [ "$st" = working ] && return 0
+    fm_child_state_is_healthy "$line" && return 0
   done < <(fm_secondmate_child_ids "$home")
   return 1
 }
-# Point classify-lib's progress alarm at the real busy-child probe above.
+# Point classify-lib's progress alarm at the real healthy-child probe above.
 FM_SECONDMATE_CHILD_ACTIVE_PROBE=secondmate_has_active_child
 
 # Arm merge detection for any in-flight task that reported a PR but has no poll

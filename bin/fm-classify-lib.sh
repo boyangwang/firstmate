@@ -501,24 +501,49 @@ fm_secondmate_child_ids() {  # <home>
   done
 }
 
-# The busy-child probe used by the progress alarm. Given the secondmate's home,
-# 0 iff at least one child crewmate is actively working. Overridable so the
-# watcher supplies its authoritative fm-crew-state-based probe (which sees a
-# running no-mistakes step OR a busy pane) and tests stub it. The standalone
-# default reports "no active child", because this lib cannot probe live panes or
-# runs; the watcher ALWAYS overrides it. Named indirection keeps the alarm
-# decision in one testable place.
+# Pure classifier for the healthy/waiting-child exemption. Given an fm-crew-state
+# 'state: <s> ...' line OR a bare state word, 0 iff the child is in a recognized
+# HEALTHY or WAITING state: working, parked, done, or paused. A child that
+# finished its no-mistakes run and is waiting on captain/CI/merge is parked, done
+# or paused - not working - yet is perfectly healthy, so all of these suppress the
+# stall alarm. blocked and failed do NOT suppress (they surface through the
+# child's own status wake), and unknown does NOT suppress (an unreadable state is
+# no evidence of health, so stay conservative). One owner for the state-set so the
+# watcher probe and its tests agree.
+fm_child_state_is_healthy() {  # <state-line-or-word>
+  local s=${1:-}
+  s=${s#state: }
+  s=${s%% *}
+  case "$s" in
+    working|parked|done|paused) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# The healthy-child probe used by the progress alarm. Given the secondmate's home,
+# 0 iff at least one child crewmate is in a healthy or waiting state (see
+# fm_child_state_is_healthy). Overridable so the watcher supplies its authoritative
+# fm-crew-state-based probe (which resolves each child in its own home) and tests
+# stub it. The standalone default reports "no healthy child", because this lib
+# cannot probe live panes or runs; the watcher ALWAYS overrides it. Named
+# indirection keeps the alarm decision in one testable place.
 # shellcheck disable=SC2329 # Invoked indirectly via $FM_SECONDMATE_CHILD_ACTIVE_PROBE.
 _fm_secondmate_no_active_child() { return 1; }
 
 # 0 (ALARM) iff the secondmate has work in flight, nothing in its home moved
-# within the grace, AND no child crewmate is actively working. The busy-child
-# exemption is the false-positive fix: a child mid-run or mid-generation IS
-# progress even when the secondmate itself wrote no status, and alarming then is
-# noise that erodes trust (it fired 3x in one session on a healthy secondmate
-# whose crewmate was running a long pipeline). Idle stays healthy via the
-# empty-queue exemption inside fm_secondmate_progress_stalled. The busy-child
-# probe is FM_SECONDMATE_CHILD_ACTIVE_PROBE (default: no active child, since this
+# within the grace, AND no child crewmate is in a healthy or waiting state. The
+# healthy-child exemption is the false-positive fix, broadened from busy-only: a
+# child mid-run or mid-generation IS progress even when the secondmate wrote no
+# status (it fired 3x in one session on a healthy secondmate running a long
+# pipeline), AND a child that finished its run and is idle waiting on
+# captain/CI/merge is equally healthy - it is parked, done or paused, never
+# working, and its .meta lingers in the secondmate's home until post-merge
+# teardown, so the empty-queue exemption inside fm_secondmate_progress_stalled
+# CANNOT cover it. Suppress on working|parked|done|paused; keep alarming through
+# blocked/failed (they wake via the child's own status) and unknown (unreadable ->
+# stay conservative). See fm_child_state_is_healthy for the one-owner state-set.
+# Idle stays healthy via the empty-queue exemption. The probe is
+# FM_SECONDMATE_CHILD_ACTIVE_PROBE (default: no healthy child, since this
 # standalone lib cannot probe live panes); the watcher overrides it with its
 # authoritative fm-crew-state-based probe.
 fm_secondmate_progress_alarm() {  # <task-id> <state-dir> <home>

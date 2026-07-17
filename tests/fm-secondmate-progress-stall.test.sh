@@ -109,6 +109,25 @@ touch -t 202601010000 "$HOME_D/state/t1.meta" "$HOME_D/state/t1.status" "$HOME_D
 ck "default probe (no override) alarms on a genuine stall" \
    "$(unset FM_SECONDMATE_CHILD_ACTIVE_PROBE; FM_SECONDMATE_PROGRESS_GRACE=1800 alarm)" alarm
 
+# --- fm_child_state_is_healthy ----------------------------------------------
+# The pure state-set that broadens the exemption from busy-only to healthy/waiting.
+# A child that finished its run and is waiting on captain/CI/merge is parked, done
+# or paused - never working - yet its subtree is healthy, so these suppress. A
+# blocked or failed child surfaces through its own status wake, and an unknown
+# state is unreadable, so none of those suppress. Accepts a full fm-crew-state
+# line OR a bare state word.
+healthy() { fm_child_state_is_healthy "$1" && echo healthy || echo not; }
+
+ck "working suppresses"                "$(healthy 'state: working · source: run-step · x')" healthy
+ck "parked (waiting) suppresses"       "$(healthy 'state: parked · source: pane · x')"      healthy
+ck "done (waiting on merge) suppresses" "$(healthy 'state: done · source: status-log · x')" healthy
+ck "paused (external wait) suppresses" "$(healthy 'state: paused · source: pane · x')"      healthy
+ck "blocked does NOT suppress"         "$(healthy 'state: blocked · source: status-log')"   not
+ck "failed does NOT suppress"          "$(healthy 'state: failed · source: run-step')"      not
+ck "unknown does NOT suppress"         "$(healthy 'state: unknown · source: none')"         not
+ck "bare state word is accepted"       "$(healthy done)"                                    healthy
+ck "empty state does NOT suppress"     "$(healthy '')"                                      not
+
 # --- fm_secondmate_child_ids ------------------------------------------------
 # Lists the secondmate's non-secondmate children so the busy-child probe knows
 # which crewmates to check.
