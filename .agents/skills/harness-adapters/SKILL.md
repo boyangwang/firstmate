@@ -29,6 +29,9 @@ The per-task mechanics, including launch command, autonomy flag, and crewmate tu
 The primary-session "no turn ends blind" guard contract and harness hook installation paths live in `docs/turnend-guard.md`.
 The primary-session watcher wake protocols are rendered from `docs/supervision-protocols/` by `bin/fm-supervision-instructions.sh`.
 The supervision knowledge lives here: busy signature, exit command, interrupt, dialogs, resume behavior, skill invocation, and quirks.
+The exit-command facts below are the reference knowledge; to actually exit an agent, run `bin/fm-agent-exit.sh <target>` rather than hand-sending the exit command.
+It resolves the recorded harness, dispatches the verified exit (a slash command through the popup-beating retried-Enter submit core, or grok's double `Ctrl+Q`), and verifies the agent stopped, so a slash exit never sits unsubmitted behind the autocomplete popup waiting on a hand-sent second Enter.
+It is tmux-only; exit a non-tmux-backed target through that backend's own adapter.
 
 Never dispatch a crewmate or secondmate on an unverified adapter.
 If `config/crew-harness` or `config/secondmate-harness` names an unverified adapter, tell the captain under `AGENTS.md` section 9 that the requested worker runtime is not verified yet, use firstmate's own verified runtime for current work, and ask only whether to verify the requested runtime before future use.

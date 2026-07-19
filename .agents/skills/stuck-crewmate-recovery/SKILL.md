@@ -42,7 +42,8 @@ Escalate in order:
 2. If the crewmate is waiting on a question its brief already answers, answer in one line via `FM_HOME=<this-firstmate-home> bin/fm-send.sh` from an active firstmate session unless `FM_HOME` is already set to the active firstmate home.
 3. If the crewmate is confused or looping, interrupt with the adapter's interrupt key, then redirect with one corrective line.
    For example, for a single-Escape adapter: `FM_HOME=<this-firstmate-home> bin/fm-send.sh <window> --key Escape`.
-4. If the crewmate is genuinely wedged after redirection, exit the agent with the adapter's exit command and relaunch with the same brief plus a `progress so far` note appended to it.
+4. If the crewmate is genuinely wedged after redirection, exit the agent with `FM_HOME=<this-firstmate-home> bin/fm-agent-exit.sh <id>` and relaunch with the same brief plus a `progress so far` note appended to it.
+   `bin/fm-agent-exit.sh` resolves the recorded harness, sends its verified exit command through the same retried-Enter path that beats the slash-autocomplete popup on the send path, and verifies the agent actually stopped, so the exit lands without a hand-sent second Enter; never hand-roll the exit with a raw `send-keys ... '/exit' Enter`.
    Genuine wedging means looping, unresponsive, repeating the same obstacle, or truly dead.
    A low context reading is not wedging; modern harnesses auto-compact and keep going.
    The worktree and commits persist, so relaunch is cheap.
