@@ -423,7 +423,19 @@ launch_template() {
     # does NOT suppress the interactive ghost text (verified empirically), so the env
     # var is the correct control. The dim-aware composer reader in fm-tmux-lib.sh is
     # the defense-in-depth backstop for any pane this flag cannot reach.
-    claude) printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude --dangerously-skip-permissions __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
+    claude)
+      # A secondmate-DOMAIN claude agent launches via the claude-secondmate wrapper instead of
+      # plain claude. That covers the secondmate itself (kind=secondmate) and every crewmate it
+      # spawns (detected by the .fm-secondmate-home marker on this launch's FM_HOME, which for a
+      # secondmate's own crewmates is the secondmate home). The wrapper points Claude Code at the
+      # secondmate's own backend and tool set; firstmate's own claude launches are unaffected.
+      # This mirrors the kind=secondmate branches for codex and pi below.
+      if [ "$kind" = secondmate ] || [ -f "$FM_HOME/.fm-secondmate-home" ]; then
+        printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude-secondmate --dangerously-skip-permissions __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+      else
+        printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude --dangerously-skip-permissions __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+      fi
+      ;;
     codex)
       if [ "$kind" = secondmate ]; then
         printf '%s' 'codex __MODELFLAG____EFFORTFLAG__--dangerously-bypass-approvals-and-sandbox "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
