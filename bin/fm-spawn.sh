@@ -1343,18 +1343,10 @@ if [ "$KIND" = secondmate ]; then
   sq_home=$(shell_quote "$PROJ_ABS")
   LAUNCH="FM_ROOT_OVERRIDE= FM_STATE_OVERRIDE= FM_DATA_OVERRIDE= FM_PROJECTS_OVERRIDE= FM_CONFIG_OVERRIDE= FM_HOME=$sq_home $LAUNCH"
 fi
-# Agent-exit instrumentation, harness-agnostic because it wraps the pane shell's
-# own view of the launch rather than anything the harness does. When the agent
-# process ends for ANY reason, the shell appends one timestamped line with its
-# exit status to state/<id>.agent-exit. That single line is what distinguishes a
-# clean self-exit (0) from something signalling the process (143 = SIGTERM,
-# 137 = SIGKILL) - the exact question two 2026-08-04 crewmate deaths could not
-# answer, because nothing recorded the status at all and the OS kept no record
-# either (docs/crewmate-session-death.md). The status is captured into a variable
-# on the very next command: $? must be read before the timestamp's own command
-# substitution overwrites it.
-sq_agent_exit=$(shell_quote "$STATE/$ID.agent-exit")
-LAUNCH="$LAUNCH; fm_rc=\$?; printf '%s exit=%s\\n' \"\$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"\$fm_rc\" >> $sq_agent_exit"
+# Agent-exit instrumentation. The clause itself lives in bin/fm-launch-flags-lib.sh
+# (fm_launch_exit_capture_clause) so this spawn launch and bin/fm-revive.sh's
+# resume record a session's end the same way and cannot drift apart.
+LAUNCH="$LAUNCH$(fm_launch_exit_capture_clause "$STATE/$ID.agent-exit")"
 # Export GOTMPDIR into the crewmate's pane shell so the agent and every child
 # process (go build, go test, ...) inherit it. Sent before the launch command so
 # the env is set when the agent starts; the brief sleep lets the export land.

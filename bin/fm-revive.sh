@@ -177,6 +177,11 @@ RESUME_CMD=$(fm_revive_resume_command "$HARNESS" "$SESSION_ID" "$SUB_DOMAIN" "$M
   echo "error: could not build a resume command for harness '$HARNESS'" >&2
   exit 1
 }
+# The revived session records its own end through the same clause every spawn
+# launch carries (bin/fm-launch-flags-lib.sh), so state/<id>.agent-exit's newest
+# line always describes the session that is actually running - which is what the
+# finished-worker rule above reads as current evidence.
+RESUME_CMD="$RESUME_CMD$(fm_launch_exit_capture_clause "$STATE/$ID.agent-exit")"
 
 # --- revival budget ---------------------------------------------------------
 

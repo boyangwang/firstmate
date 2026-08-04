@@ -24,6 +24,33 @@ fm_launch_shell_quote() {  # <text>
   printf "'"
 }
 
+# fm_launch_exit_capture_clause: the agent-exit instrumentation suffix, appended
+# to a launch command so the pane shell records how that agent process ended.
+# Harness-agnostic, because it wraps the pane shell's own view of the launch
+# rather than anything the harness does: when the agent ends for ANY reason, the
+# shell appends one timestamped line with its exit status to
+# state/<id>.agent-exit. That line is what distinguishes a clean self-exit (0)
+# from something signalling the process (143 = SIGTERM, 137 = SIGKILL) - the
+# exact question two 2026-08-04 crewmate deaths could not answer, because nothing
+# recorded the status at all and the OS kept no record either
+# (docs/crewmate-session-death.md).
+#
+# Both launch paths append it through here, and neither may grow its own copy: a
+# SPAWN records the first session's exit and a REVIVE records the resumed
+# session's, so the file's most recent line always describes the session that is
+# actually running. fm_revive_finished_worker reads that line as current
+# evidence, so a revival that skipped the clause would leave the guard reading
+# the dead session's status forever.
+#
+# The status is captured into a variable on the very next command: $? must be
+# read before the timestamp's own command substitution overwrites it, or the
+# clause would record date's exit status instead of the agent's.
+fm_launch_exit_capture_clause() {  # <agent-exit-path>
+  local path=${1:-}
+  [ -n "$path" ] || return 1
+  printf '%s' "; fm_rc=\$?; printf '%s exit=%s\\n' \"\$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"\$fm_rc\" >> $(fm_launch_shell_quote "$path")"
+}
+
 fm_launch_model_flag() {  # <harness> <model>
   local harness=$1 model=$2
   [ -n "$model" ] && [ "$model" != default ] || return 0

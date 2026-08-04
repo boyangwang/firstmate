@@ -60,6 +60,12 @@ When the agent ends for any reason, that file gains one line, and the line settl
 - any other status - a harness-specific failure exit.
 
 The clause is deliberately applied to every harness, including the raw-launch escape hatch for unverified adapters, because it wraps the pane shell's view of the launch rather than anything harness-specific - and an unverified adapter is where evidence about a death is worth the most.
+
+It is applied to every LAUNCH, not only the first one: `bin/fm-revive.sh` appends the same clause to the `--resume` command it types, so a revived session records its own end too.
+`bin/fm-launch-flags-lib.sh` owns the clause as `fm_launch_exit_capture_clause` and both callers append it through that one helper, so a spawn launch and a revive launch cannot drift apart.
+This matters beyond tidiness, because the finished-worker rule below reads the file's most recent line as evidence about the session running NOW.
+A revival that skipped the clause would leave that line describing the session that already died, and the guard would keep answering from it for the rest of the task's life.
+
 `bin/fm-teardown.sh` removes the file with the task's other state.
 
 ## Mitigation: the pressure reaper
@@ -140,6 +146,7 @@ The first is a reported RESULT: a `done:` or `failed:` last status line.
 `needs-decision:` and `blocked:` are deliberately excluded, because they mean the crew is parked awaiting firstmate, and a crew whose harness died while parked there is exactly the case worth reviving.
 
 The second is a clean self-exit recorded in `state/<id>.agent-exit`, whose most recent line must read `exit=0`.
+That line is current evidence rather than history because every launch, including a revival's `--resume`, carries the exit-capture clause described above.
 The status log alone is not proof: a crew's log gets no new entry once firstmate hands it to a validation round, so a pre-validation `done:` leftover can stand for the whole duration of that round - the exact state both 2026-08-04 crews were in when they died.
 A signalled exit, an absent file (every task spawned before this instrumentation), an unreadable file, or an unparseable last line all leave the task revivable, because an unnecessary revival is recoverable while a refused revival reproduces the original incident.
 

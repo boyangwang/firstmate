@@ -204,6 +204,21 @@ test_missing_endpoint_is_never_exited() {
   pass "exited signature: a missing endpoint is not an in-place revival case"
 }
 
+# The exit-capture clause has ONE owner, shared with bin/fm-spawn.sh's launch.
+# Its correctness rests on reading $? into a variable on the very next command,
+# before the timestamp's own command substitution can overwrite it - the naive
+# inline form would record date's exit status instead of the agent's.
+test_exit_capture_clause_has_one_shared_form() {
+  local clause expected
+  clause=$(fm_launch_exit_capture_clause "/home/state/task.agent-exit")
+  expected="; fm_rc=\$?; printf '%s exit=%s\\n' \"\$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"\$fm_rc\" >> '/home/state/task.agent-exit'"
+  [ "$clause" = "$expected" ] || fail "the shared exit-capture clause changed shape"$'\n'"expected: $expected"$'\n'"actual:   $clause"
+  clause=$(fm_launch_exit_capture_clause "/home/state/it's odd.agent-exit")
+  assert_contains "$clause" ">> '/home/state/it'\\''s odd.agent-exit'" "the clause did not quote an awkward path"
+  ! fm_launch_exit_capture_clause "" || fail "an empty agent-exit path must not produce a clause"
+  pass "fm_launch_exit_capture_clause: one shared clause, \$? read before the timestamp, path quoted"
+}
+
 # --- (e)-(g) the revival ----------------------------------------------------
 
 make_revive_case() {  # <name> -> echoes "<case-dir>|<home>|<worktree>"
@@ -276,6 +291,14 @@ EOF
   assert_contains "$sends" "--model 'sonnet' --effort 'high'" \
     "the revived session lost the task's recorded launch profile"
   assert_contains "$sends" "fm:fm-task" "the resume command went to a different endpoint"
+  # The revived session must record its OWN end, through the same shared clause
+  # every spawn launch carries: the finished-worker rule reads that file's newest
+  # line as evidence about the session running now, so a revival that skipped it
+  # would leave the guard reading the dead session's status forever.
+  assert_contains "$sends" "; fm_rc=\$?; printf '%s exit=%s\\n'" \
+    "the resume command lost the agent-exit capture clause"
+  assert_contains "$sends" ">> '$home/state/task.agent-exit'" \
+    "the revived session records its exit somewhere other than the task's agent-exit file"
 
   assert_grep "revived in place" "$home/state/task.status" "the revival was not recorded on the durable log"
   [ "$(cat "$home/state/task.revivals")" = 1 ] || fail "the revival was not counted"
@@ -515,6 +538,7 @@ test_shell_prompt_with_banner_is_exited
 test_busy_agent_is_never_exited
 test_idle_alive_agent_is_never_exited
 test_missing_endpoint_is_never_exited
+test_exit_capture_clause_has_one_shared_form
 test_revives_in_the_same_worktree_without_a_provider
 test_second_death_escalates_instead_of_reviving_again
 test_refuses_when_there_is_no_exited_signature
