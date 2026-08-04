@@ -426,6 +426,7 @@ FM_WATCH_TRIAGE_LOG_MAX_BYTES=262144   # size cap for the watcher's absorbed-wak
 FM_REVIVE_MAX=1                    # in-place revivals allowed per task before an exited agent session becomes a captain blocker (bin/fm-revive.sh)
 FM_REVIVE_WAIT=45                  # seconds bin/fm-revive.sh waits for a resumed agent process before reporting the revival failed
 FM_REVIVE_CAPTURE_LINES=60         # trailing pane lines scanned for the harness resume banner in the exited-agent signature (bin/fm-revive-lib.sh)
+FM_REVIVE_SEND_BIN=bin/fm-send.sh   # test override for the steer sender bin/fm-revive.sh uses once a resumed agent is back
 FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT=     # optional seconds allowed for bootstrap's best-effort clone refresh; unset/blank defaults to max(20, 5 + 3 * origin-backed-project-count)
 FM_FLEET_PRUNE=1        # set to 0 to skip pruning local branches whose upstream is gone
 FM_STALE_WORKTREE_LOCK_AGE_SECS=30       # min mtime age before fm-teardown.sh treats a leftover worktree git index.lock as provably stale

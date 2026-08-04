@@ -106,6 +106,12 @@ EOF
   expect_code 0 "$status" "grok spawn should succeed before teardown"
   token=$(sed -n 's/^token=//p' "$wt/.fm-grok-turnend")
 
+  # A task whose agent session died once carries the exit instrumentation and the
+  # in-place revival count. Both are per-task state files with the same lifetime as
+  # the harness state above, and AGENTS.md records teardown as their owner.
+  printf '2026-08-04T12:00:00Z exit=143\n' > "$home/state/$id.agent-exit"
+  printf '1\n' > "$home/state/$id.revivals"
+
   FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     GROK_HOME="$grok_home" PATH="$fakebin:$PATH" \
     "$TEARDOWN" "$id" --force >/dev/null 2>&1 \
@@ -114,7 +120,9 @@ EOF
   assert_absent "$wt/.fm-grok-turnend" "grok pointer survived teardown"
   assert_absent "$grok_home/hooks/fm-turn-end.d/$token" "grok auth token survived teardown"
   assert_absent "$home/state/$id.grok-turnend-token" "grok state token survived teardown"
-  pass "grok teardown removes pointer and token state"
+  assert_absent "$home/state/$id.agent-exit" "agent-exit instrumentation survived teardown"
+  assert_absent "$home/state/$id.revivals" "in-place revival count survived teardown"
+  pass "grok teardown removes pointer, token, agent-exit, and revival-count state"
 }
 
 test_fm_lock_recognizes_grok_holder() {
