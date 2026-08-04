@@ -2,7 +2,7 @@
 name: stuck-crewmate-recovery
 description: >-
   Agent-only playbook for stuck or missing ordinary Firstmate direct reports.
-  Use when the session-start digest reports an ordinary direct report's endpoint dead or its metadata has no window, or after a stale wake, looping pane, repeated confusion, an answered-by-brief question, an unresponsive crewmate, or a failed steer.
+  Use when the session-start digest reports an ordinary direct report's endpoint dead or its metadata has no window, after an exited-agent stale wake, or after a stale wake, looping pane, repeated confusion, an answered-by-brief question, an unresponsive crewmate, or a failed steer.
   Reconciles recorded work before escalating from targeted inspection through safe relaunch or failure.
 user-invocable: false
 metadata:
@@ -33,6 +33,21 @@ Before relaunch, prove that no live agent still owns the recorded task and that 
 Preserve its uncommitted changes and commits, keep the same task identity, and resume or relaunch the recorded harness in that existing worktree with the same brief plus a concise progress note.
 Do not use a fresh generic spawn while the recorded worktree is unaccounted for, because allocating another worktree can split one task across two copies.
 If the worktree or ownership cannot be reconciled safely, leave all state intact and report the task failed or blocked with the conflicting evidence.
+
+## Exited agent: revive in place, once
+
+A stale wake whose reason names `exited-agent`, or a `bin/fm-crew-state.sh` line reporting `state: exited`, means something specific: the worker's harness process is gone, but its endpoint, worktree, branch, commits, and any running validation all survive.
+This is not a wedge and not a finish, and it does not need the escalation ladder below.
+
+Run `bin/fm-revive.sh <id>`.
+It resumes the harness's own printed session in the same endpoint and worktree, records the revival, and steers the resumed worker back to its parked step.
+It refuses rather than guessing: a live agent, a spent revival budget, a secondmate, an unrecorded resume form, or a missing worktree each stop it with the reason on stderr.
+Never answer an exited agent with a fresh spawn - allocating another worktree splits one task across two copies of its work and can put two workers on one validation run.
+
+A refusal at the revival budget (exit 3) means this task's session has now died twice.
+That is a real blocker: relay it to the captain with the evidence under `AGENTS.md` section 9 rather than retrying.
+
+`docs/crewmate-session-death.md` owns the evidence, the `state/<id>.agent-exit` instrumentation to read after a death, and the per-harness banner and resume forms.
 
 ## Live-endpoint escalation
 

@@ -267,12 +267,16 @@ test_crew_absorb_class_classifier() {
   ! crew_is_provably_working a || fail "a paused crew was treated as provably working"
   FM_FAKE_CREW_STATE='state: working · source: status-log · working: compiling'
   [ "$(crew_absorb_class a)" = none ] || fail "stale working: status-log classed absorbable"
+  FM_FAKE_CREW_STATE='state: exited · source: pane · agent session exited (worktree intact); claude session 0199 resumable in place'
+  [ "$(crew_absorb_class a)" = exited ] || fail "an exited agent not classed exited"
+  ! crew_is_provably_working a || fail "an exited agent was treated as provably working"
+  ! crew_is_paused a || fail "an exited agent was treated as a declared pause"
   FM_FAKE_CREW_STATE='state: unknown · source: none · worktree gone'
   [ "$(crew_absorb_class a)" = none ] || fail "unknown crew classed absorbable"
   ! crew_is_paused a || fail "unknown crew classed paused"
   [ "$(crew_absorb_class "")" = none ] || fail "empty id not classed none"
   unset FM_FAKE_CREW_STATE
-  pass "crew_absorb_class: working/paused/none from one read; crew_is_paused and crew_is_provably_working agree"
+  pass "crew_absorb_class: working/paused/exited/none from one read; crew_is_paused and crew_is_provably_working agree"
 }
 
 # signal_crew_provably_working: a no-verb "signal:" wake is benign ONLY when EVERY
@@ -534,6 +538,50 @@ test_nonterminal_stale_provably_working_absorbed_then_escalated() {
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$drain_out" 2>/dev/null || fail "drain after the wedge escalation failed"
   grep "$(printf '\tstale\t')" "$drain_out" | grep -F "$window" >/dev/null || fail "wedge escalation was not queued"
   pass "provably-working non-terminal stale is absorbed on first sight, then wedge-escalated past the threshold"
+}
+
+# --- exited agent: surfaced immediately, with the in-place revival named -----
+# The 2026-08-04 regression. A crewmate's harness session exits while a long
+# background validation round is still running. The run-step keeps reporting
+# `working`, so the stale pane was absorbed and only the wedge timer eventually
+# escalated it - three times, ~15 minutes apart, before anyone looked at the pane.
+# An exited agent is now its own class: it surfaces on FIRST sight regardless of
+# the wedge threshold, and its wake reason names the in-place revival so the fix
+# does not depend on the supervisor guessing what "stale" meant this time.
+
+test_exited_agent_stale_surfaces_immediately_with_revival() {
+  local dir state fakebin out drain_out capture_file window key pane_hash sig pid
+  dir=$(make_case exited-agent-stale); state="$dir/state"; fakebin="$dir/fakebin"
+  out="$dir/watch.out"; drain_out="$dir/drain.out"; capture_file="$dir/pane.txt"
+  window="test:fm-exited"
+  printf 'Resume this session with: claude --resume 0199c0de\nclaw@mac firstmate %%' > "$capture_file"
+  printf 'window=%s\nkind=ship\n' "$window" > "$state/exited.meta"
+  printf 'working: implementing\n' > "$state/exited.status"
+  sig=$(seen_sig "$state/exited.status"); printf '%s' "$sig" > "$state/.seen-exited_status"
+  key=$(printf '%s' "$window" | tr ':/.' '___')
+  pane_hash=$(hash_text "$(cat "$capture_file")")
+  printf '%s' "$pane_hash" > "$state/.hash-$key"
+  printf '1\n' > "$state/.count-$key"
+  export FM_FAKE_CREW_STATE='state: exited · source: pane · agent session exited (worktree intact); claude session 0199c0de resumable in place'
+
+  # A deliberately huge wedge threshold: absorbing here would mean the watcher
+  # never surfaces this within the test, which is exactly the incident shape.
+  PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$window" FM_FAKE_TMUX_CAPTURE="$capture_file" \
+    FM_STATE_OVERRIDE="$state" FM_CREW_STATE_BIN="$fakebin/fm-crew-state.sh" FM_STALE_ESCALATE_SECS=999 FM_POLL=1 FM_SIGNAL_GRACE=1 \
+    FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
+  pid=$!
+  wait_for_exit "$pid" 40 || fail "watcher did not surface an exited agent at once"
+  grep -F "stale: $window" "$out" >/dev/null || fail "watcher did not print the exited-agent stale wake"
+  grep -F "exited-agent" "$out" >/dev/null || fail "the wake reason did not name the exited agent"
+  grep -F "fm-revive.sh exited" "$out" >/dev/null || fail "the wake reason did not name the in-place revival"
+  grep -F "possible wedge" "$out" >/dev/null && fail "an exited agent was mislabeled a wedge"
+  [ "$(cat "$state/.stale-$key" 2>/dev/null || true)" = "$pane_hash" ] || fail "stale suppressor was not advanced on surface"
+  [ ! -e "$state/.stale-since-$key" ] || fail "an exited agent must not start a wedge timer"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$drain_out" 2>/dev/null || fail "drain after the exited-agent stale failed"
+  grep "$(printf '\tstale\t')" "$drain_out" | grep -F "exited-agent" >/dev/null \
+    || fail "the exited-agent wake was not queued with its revival instruction"
+  unset FM_FAKE_CREW_STATE
+  pass "an exited agent surfaces on first sight with the in-place revival named, never waiting out the wedge timer"
 }
 
 # --- non-terminal stale, crew NOT provably working: surfaced immediately ------
@@ -1289,6 +1337,7 @@ test_nonterminal_stale_provably_working_absorbed_then_escalated
 test_wedge_escalation_marks_demand_deep_inspection_after_threshold
 test_wedge_escalation_resets_when_pane_becomes_active
 test_nonterminal_stale_not_working_surfaced
+test_exited_agent_stale_surfaces_immediately_with_revival
 test_nonterminal_stale_paused_absorbed_then_resurfaced
 test_exited_declared_pause_is_bounded_but_live_gate_surfaces
 test_secondmate_paused_resurfaces_in_normal_mode

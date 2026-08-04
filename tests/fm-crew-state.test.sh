@@ -83,12 +83,21 @@ SH
 #!/usr/bin/env bash
 set -u
 case "${1:-}" in
+  list-windows)
+    # Empty by default, which reads as an authoritatively missing window and
+    # therefore as no exited-agent signature - the behavior every pre-existing
+    # case here was written against.
+    printf '%s\n' "${FM_FAKE_TMUX_WINDOWS:-}" ;;
   display-message)
     [ "${FM_FAKE_TMUX_MISSING:-0}" = 1 ] && exit 1
-    printf '%%1\n' ;;
+    case "$*" in
+      *pane_current_command*) printf '%s\n' "${FM_FAKE_PANE_COMMAND:-%1}" ;;
+      *) printf '%%1\n' ;;
+    esac ;;
   capture-pane)
     [ "${FM_FAKE_TMUX_MISSING:-0}" = 1 ] && exit 1
-    if [ "${FM_FAKE_BUSY:-0}" = 1 ]; then printf 'work in progress\nesc to interrupt\n'
+    if [ -n "${FM_FAKE_PANE_TEXT:-}" ]; then printf '%s\n' "$FM_FAKE_PANE_TEXT"
+    elif [ "${FM_FAKE_BUSY:-0}" = 1 ]; then printf 'work in progress\nesc to interrupt\n'
     else printf 'all quiet\n> \n'; fi ;;
 esac
 exit 0
@@ -162,8 +171,12 @@ reset_fakes() {
   FM_FAKE_HERDR_MISSING=0
   FM_FAKE_HERDR_AGENT_STATUS=""
   FM_FAKE_CI_LOGS=""
+  FM_FAKE_TMUX_WINDOWS=""
+  FM_FAKE_PANE_COMMAND=""
+  FM_FAKE_PANE_TEXT=""
   export FM_FAKE_AXI_STATUS FM_FAKE_AXI_STATUS_RUN FM_FAKE_RUNS_LIST FM_FAKE_BUSY FM_FAKE_TMUX_MISSING
   export FM_FAKE_HERDR_BUSY FM_FAKE_HERDR_MISSING FM_FAKE_HERDR_AGENT_STATUS FM_FAKE_CI_LOGS
+  export FM_FAKE_TMUX_WINDOWS FM_FAKE_PANE_COMMAND FM_FAKE_PANE_TEXT
 }
 
 # --- run-object fixtures (TOON, as `no-mistakes axi status` emits) -----------
@@ -1018,6 +1031,76 @@ test_dead_window_still_reports_active_run_step() {
   pass "closed pane still reports an active run-step"
 }
 
+# --- exited agent -----------------------------------------------------------
+#
+# The 2026-08-04 regression pair. A crewmate's harness process exits while it is
+# idle waiting out a long background no-mistakes round: the run keeps RUNNING, the
+# endpoint keeps existing, and the only visible difference is a shell prompt under
+# the harness's own resume banner. Reporting that as `working` from the run-step is
+# what let two deaths sit unnoticed for ~15 minutes each, so the exited signature
+# outranks the run-step. The negative case matters more: a live agent must never be
+# read as exited, or the revival would put two agents on one validation run.
+
+exited_pane_text() {  # <session-id>
+  printf 'Total cost: 1.42\n\nResume this session with: claude --resume %s\nclaw@mac firstmate %%\n' "$1"
+}
+
+test_exited_agent_outranks_active_run_step() {
+  reset_fakes
+  local d out
+  d=$(new_case exited-agent)
+  make_repo_on_branch "$d/wt" fm/feat-exited
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-exited.meta" "window=fm:fm-feat-exited" "worktree=$d/wt" "kind=ship"
+  printf 'working: implementing\n' > "$d/state/feat-exited.status"
+  # A genuinely active validation run, exactly as the incident had.
+  FM_FAKE_AXI_STATUS="$(run_running fm/feat-exited)"
+  FM_FAKE_TMUX_WINDOWS=fm-feat-exited
+  FM_FAKE_PANE_COMMAND=zsh
+  FM_FAKE_PANE_TEXT="$(exited_pane_text 0199c0de-1111-2222)"
+  out=$(run_crew_state "$d" feat-exited)
+  assert_contains "$out" "state: exited" "an exited agent must not report as working"
+  assert_contains "$out" "0199c0de-1111-2222" "the exited state must carry the resumable session id"
+  assert_contains "$out" "worktree intact" "the exited state must say the work survived"
+  assert_not_contains "$out" "state: unknown" "an exited agent is a specific recoverable state, not unknown"
+  pass "exited agent outranks an active run-step and reports its resumable session id"
+}
+
+test_busy_agent_with_stale_banner_is_not_exited() {
+  reset_fakes
+  local d out
+  d=$(new_case exited-false-positive)
+  make_repo_on_branch "$d/wt" fm/feat-live
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-live.meta" "window=fm:fm-feat-live" "worktree=$d/wt" "kind=ship"
+  FM_FAKE_AXI_STATUS="$(run_running fm/feat-live)"
+  FM_FAKE_TMUX_WINDOWS=fm-feat-live
+  # Live agent, with a banner from an EARLIER exit still on screen.
+  FM_FAKE_PANE_COMMAND=claude
+  FM_FAKE_PANE_TEXT="$(exited_pane_text 0199c0de-3333-4444)"
+  out=$(run_crew_state "$d" feat-live)
+  assert_contains "$out" "state: working" "a live agent must keep reporting its active run"
+  assert_not_contains "$out" "state: exited" "a live agent must never be classified exited"
+  pass "a live agent with a stale resume banner on screen is never classified exited"
+}
+
+test_idle_alive_agent_is_not_exited() {
+  reset_fakes
+  local d out
+  d=$(new_case exited-idle-alive)
+  make_repo_on_branch "$d/wt" fm/feat-idle
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-idle.meta" "window=fm:fm-feat-idle" "worktree=$d/wt" "kind=ship"
+  printf 'needs-decision: which API shape\n' > "$d/state/feat-idle.status"
+  FM_FAKE_TMUX_WINDOWS=fm-feat-idle
+  FM_FAKE_PANE_COMMAND=claude
+  FM_FAKE_PANE_TEXT="all quiet"
+  out=$(run_crew_state "$d" feat-idle)
+  assert_not_contains "$out" "state: exited" "an idle but alive agent must never be classified exited"
+  assert_contains "$out" "state: parked" "an idle alive agent still reports its own status-log state"
+  pass "an idle but alive agent is never classified exited"
+}
+
 test_no_timeout_uses_perl_bound() {
   reset_fakes
   local d toolbin out start elapsed calls_file calls
@@ -1268,6 +1351,9 @@ test_no_run_idle_secondmate_resolved_event_not_state
 test_dead_window_ignores_stale_status_log
 test_dead_window_still_reports_terminal_run_step
 test_dead_window_still_reports_active_run_step
+test_exited_agent_outranks_active_run_step
+test_busy_agent_with_stale_banner_is_not_exited
+test_idle_alive_agent_is_not_exited
 test_no_timeout_uses_perl_bound
 test_scout_skips_run_lookup
 test_torn_down_worktree

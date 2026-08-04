@@ -16,10 +16,20 @@
 # fixed mapping logic, no heuristics and no LLM. Output is one stable, parseable,
 # token-tight line firstmate can read every heartbeat:
 #
-#   state: <working|parked|done|blocked|paused|failed|unknown> · source: <run-step|pane|status-log|none> · <detail>
+#   state: <working|parked|done|blocked|paused|failed|exited|unknown> · source: <run-step|pane|status-log|none> · <detail>
 #
 # Logic, in order:
 #   1. Resolve worktree + backend target + kind from state/<id>.meta.
+#   1b. EXITED AGENT, checked before everything else because it invalidates every
+#      source below it: the endpoint is alive but its harness process is gone
+#      (bin/fm-revive-lib.sh's two-fact signature - a confidently agent-free
+#      endpoint plus the harness's own resume banner). This outranks the run-step
+#      because an exited agent leaves a background no-mistakes run genuinely
+#      RUNNING with nobody left to answer its next gate: reporting that as
+#      `working` is what let two 2026-08-04 deaths sit unnoticed for ~15 minutes
+#      each (docs/crewmate-session-death.md). `exited` is a recoverable condition,
+#      distinct from `unknown`: the worktree, branch, commits, and run all survive,
+#      and bin/fm-revive.sh can resume the printed session id in place.
 #   2. Matching no-mistakes run for this crew's branch AND current code identity,
 #      active or terminal (from `axi status`, or the coarse `no-mistakes runs`
 #      fallback)? Branch name alone is not enough: a historical run on a reused
@@ -62,6 +72,8 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 . "$SCRIPT_DIR/fm-backend.sh"
 # shellcheck source=bin/fm-classify-lib.sh
 . "$SCRIPT_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-revive-lib.sh
+. "$SCRIPT_DIR/fm-revive-lib.sh"
 
 ID=${1:-}
 [ -n "$ID" ] || { echo "usage: fm-crew-state.sh <id>" >&2; exit 2; }
@@ -189,6 +201,27 @@ crew_pane_is_busy() {  # <target>
       ;;
   esac
 }
+
+# --- exited agent (outranks every source below) -----------------------------
+#
+# Ordered before the no-mistakes lookup deliberately: an exited agent makes the
+# run-step's `working` verdict actively misleading (the run keeps going, but no
+# worker is left to answer its gate), and the pane/log fallbacks cannot see it at
+# all. The signature owner is bin/fm-revive-lib.sh; the detail carries the harness
+# and the session id parsed from the harness's own banner, which is what
+# bin/fm-revive.sh resumes in place.
+#
+# Cost note: the cheap half runs first. fm_backend_agent_state is one endpoint
+# read, and only a confidently agent-free endpoint pays for the pane capture, so a
+# live crew's state read is unchanged apart from that single probe.
+if [ -n "$BACKEND_TARGET" ]; then
+  EXIT_SIG=$(fm_revive_exited_signature "$TASK_BACKEND" "$BACKEND_TARGET" "$EXPECTED_LABEL" || true)
+  if [ -n "$EXIT_SIG" ]; then
+    EXIT_HARNESS=${EXIT_SIG%% *}
+    EXIT_SESSION=${EXIT_SIG#* }
+    emit exited pane "agent session exited (worktree intact); $EXIT_HARNESS session $EXIT_SESSION resumable in place"
+  fi
+fi
 
 # --- no-mistakes run lookup (authoritative when a run matches this branch) --
 

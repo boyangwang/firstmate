@@ -364,6 +364,25 @@ pause_state_class() {  # <window> <task>
   printf '%s' "$class"
 }
 
+# Surface a stale pane whose harness agent has EXITED in place: the endpoint and
+# worktree survive, the branch and commits survive, and any no-mistakes run keeps
+# running with nobody left to answer its next gate. This is NOT a wedge and NOT a
+# finish, so it gets its own wake reason naming the recovery: resume the session
+# in place, never spawn a replacement worker onto a second worktree. Detection
+# happens in fm-crew-state.sh (via bin/fm-revive-lib.sh's two-fact signature) and
+# reaches here as pause_state_class's `exited` class.
+surface_exited_stale() {  # <window> <task> <hash>
+  local win=$1 task=$2 h=$3 key reason
+  key=$(printf '%s' "$win" | tr ':/.' '___')
+  clear_pause_tracking "$win"
+  reason="stale: $win (exited-agent: the worker's session exited while its worktree and any running validation survived - revive it in place with bin/fm-revive.sh $task, never spawn a replacement)"
+  fm_wake_append stale "$win" "$reason" || exit 1
+  printf '%s' "$h" > "$STATE/.stale-$key"
+  rm -f "$STATE/.stale-since-$key"
+  mark_surfaced "$STATE/$task.status"
+  wake "$reason"
+}
+
 surface_nonterminal_stale() {  # <window> <hash>
   local win=$1 h=$2 key task last
   key=$(printf '%s' "$win" | tr ':/.' '___')
@@ -875,17 +894,28 @@ EOF
           # authoritative source fm-crew-state.sh itself already prioritizes
           # over the log) a chance to override before trusting the log.
           if [ "$(cat "$sf" 2>/dev/null || true)" != "$h" ]; then
-            if crew_is_provably_working "$(window_to_task "$w" "$STATE")"; then
-              printf '%s' "$h" > "$sf"
-              date +%s > "$ssf"
-              triage_log "absorbed stale (provably working, overriding a stale captain-relevant status): $w"
-            else
-              fm_wake_append stale "$w" "stale: $w" || exit 1
-              printf '%s' "$h" > "$sf"
-              rm -f "$ssf"
-              mark_surfaced "$STATE/$(window_to_task "$w" "$STATE").status"
-              wake "stale: $w"
-            fi
+            task=$(window_to_task "$w" "$STATE")
+            # One crew-state read serves both questions here: is this crew still
+            # provably working (absorb), and is its agent gone (surface WITH the
+            # in-place revival instruction rather than a bare stale wake).
+            case "$(crew_absorb_class "$task")" in
+              working)
+                printf '%s' "$h" > "$sf"
+                date +%s > "$ssf"
+                triage_log "absorbed stale (provably working, overriding a stale captain-relevant status): $w"
+                ;;
+              exited)
+                rm -f "$ssf"
+                surface_exited_stale "$w" "$task" "$h"
+                ;;
+              *)
+                fm_wake_append stale "$w" "stale: $w" || exit 1
+                printf '%s' "$h" > "$sf"
+                rm -f "$ssf"
+                mark_surfaced "$STATE/$task.status"
+                wake "stale: $w"
+                ;;
+            esac
           elif [ -e "$ssf" ]; then
             # This exact hash was already overridden as provably-working (a
             # wedge timer is running for it) - keep treating it that way
@@ -906,6 +936,10 @@ EOF
           #   - paused: the crew declared an external wait, or a declared pause or
           #     captain hold is paired with a confidently dead agent, so absorb on
           #     the long PAUSE_RESURFACE_SECS cadence instead of wedge-escalating;
+          #   - exited: the harness process itself is gone while the endpoint and
+          #     worktree survive. Surface immediately with the in-place revival
+          #     instruction; this is the one idle shape that cannot resolve itself,
+          #     so absorbing it costs the whole wedge timer for nothing.
           #   - none: no running pipeline, idle pane, no busy signature, no declared
           #     pause - the crew has STOPPED. Surface immediately so firstmate peeks
           #     (it may be done via an interactive menu that wrote no done: status,
@@ -914,6 +948,9 @@ EOF
           if [ "$(cat "$sf" 2>/dev/null || true)" != "$h" ]; then
             task=$(window_to_task "$w" "$STATE")
             case "$(pause_state_class "$w" "$task")" in
+              exited)
+                surface_exited_stale "$w" "$task" "$h"
+                ;;
               working)
                 clear_pause_tracking "$w"
                 printf '%s' "$h" > "$sf"

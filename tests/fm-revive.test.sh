@@ -1,0 +1,346 @@
+#!/usr/bin/env bash
+# Behavior tests for the exited-agent signature (bin/fm-revive-lib.sh) and the
+# in-place revival it drives (bin/fm-revive.sh).
+#
+# The hazard this whole feature has to respect is asymmetric. Missing an exited
+# agent costs minutes of dead air; MIS-classifying a live agent as exited would
+# type a `--resume` into a working crewmate and put two agents on one validation
+# run. So the cases below spend most of their weight on the negative direction:
+#   (a) a shell prompt showing the resume banner is exited, id parsed exactly;
+#   (b) a BUSY agent pane is never exited, even with the banner in its scrollback;
+#   (c) an idle-but-alive agent pane is never exited (the common false positive);
+#   (d) an authoritatively missing endpoint is never exited (nothing to resume in
+#       place - that is stuck-crewmate-recovery's case, not this one);
+#   (e) revival relaunches into the SAME recorded worktree and never invokes any
+#       worktree provider;
+#   (f) a second death on the same task refuses and records a blocker instead of
+#       reviving again;
+#   (g) a refusal when the endpoint shows no exited-agent signature at all.
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=/dev/null
+. "$ROOT/bin/fm-backend.sh"
+# shellcheck source=/dev/null
+. "$ROOT/bin/fm-revive-lib.sh"
+
+REVIVE="$ROOT/bin/fm-revive.sh"
+TMP_ROOT=$(fm_test_tmproot fm-revive)
+fm_git_identity fmtest fmtest@example.invalid
+
+SESSION_ID='0199c0de-1111-2222-3333-444455556666'
+
+banner_pane() {
+  cat <<EOF
+· Wrapping up
+Total cost: \$1.42
+
+Resume this session with: claude --resume $SESSION_ID
+claw@mac firstmate %
+EOF
+}
+
+busy_pane() {
+  cat <<EOF
+Resume this session with: claude --resume $SESSION_ID
+· Reticulating splines (esc to interrupt)
+EOF
+}
+
+idle_agent_pane() {
+  cat <<'EOF'
+ ✓ done thinking
+╭────────────────────────────────────────╮
+│ >                                      │
+╰────────────────────────────────────────╯
+EOF
+}
+
+# A fake tmux whose two answers are driven independently, because the signature
+# needs BOTH and each test moves exactly one of them:
+#   FM_FAKE_PANE_COMMAND - what #{pane_current_command} reports (a shell name
+#                          means agent-free, a harness name means alive);
+#   FM_FAKE_PANE_TEXT    - the capture-pane body.
+# FM_FAKE_WINDOWS drives the session inventory, so an absent window reproduces
+# the authoritatively-missing endpoint.
+make_fake_tmux() {  # <dir> -> echoes fakebin path
+  local dir=$1 fb
+  fb=$(fm_fakebin "$dir")
+  cat > "$fb/tmux" <<'SH'
+#!/usr/bin/env bash
+set -u
+case "${1:-}" in
+  list-windows)
+    printf '%s\n' "${FM_FAKE_WINDOWS:-fm-task}" ;;
+  display-message)
+    if [ -n "${FM_FAKE_ALIVE_AFTER_SEND:-}" ] && [ -s "${FM_FAKE_ALIVE_AFTER_SEND}" ]; then
+      cat "$FM_FAKE_ALIVE_AFTER_SEND"
+    else
+      printf '%s\n' "${FM_FAKE_PANE_COMMAND:-zsh}"
+    fi ;;
+  capture-pane)
+    printf '%s\n' "${FM_FAKE_PANE_TEXT:-}" ;;
+  send-keys)
+    [ -z "${FM_FAKE_SEND_LOG:-}" ] || printf '%s\n' "$*" >> "$FM_FAKE_SEND_LOG"
+    # A relaunch makes the endpoint agent-bearing again, exactly as a real
+    # `claude --resume` would, so fm-revive's wait loop can observe it.
+    [ -z "${FM_FAKE_ALIVE_AFTER_SEND:-}" ] || printf '%s\n' claude > "$FM_FAKE_ALIVE_AFTER_SEND"
+    ;;
+esac
+exit 0
+SH
+  chmod +x "$fb/tmux"
+  # Any worktree provider call is a hard failure: in-place revival must never
+  # allocate a second copy of the task's work.
+  cat > "$fb/treehouse" <<'SH'
+#!/usr/bin/env bash
+printf 'treehouse must never be called during an in-place revival\n' >&2
+exit 97
+SH
+  chmod +x "$fb/treehouse"
+  printf '%s\n' "$fb"
+}
+
+reset_fakes() {
+  FM_FAKE_PANE_COMMAND=zsh
+  FM_FAKE_PANE_TEXT=""
+  FM_FAKE_WINDOWS=fm-task
+  FM_FAKE_SEND_LOG=""
+  FM_FAKE_ALIVE_AFTER_SEND=""
+  export FM_FAKE_PANE_COMMAND FM_FAKE_PANE_TEXT FM_FAKE_WINDOWS FM_FAKE_SEND_LOG FM_FAKE_ALIVE_AFTER_SEND
+}
+
+new_case() {  # <name> -> echoes case dir with state/ and a fakebin
+  local d="$TMP_ROOT/$1"
+  mkdir -p "$d/state"
+  make_fake_tmux "$d" >/dev/null
+  printf '%s\n' "$d"
+}
+
+# Read the exited signature against a case's own fake tmux. The PATH prefix is
+# deliberately scoped to this subshell so one case's fakes never leak into the
+# next; shellcheck's subshell-scope warnings are exactly that intent.
+# shellcheck disable=SC2030,SC2031
+sig_in_case() {  # <case-dir>
+  ( PATH="$1/fakebin:$PATH"; fm_revive_exited_signature tmux fm:fm-task fm-task )
+}
+
+# --- (a)-(d) the signature itself -------------------------------------------
+
+test_parses_the_resume_banner() {
+  local out
+  out=$(fm_revive_parse_resume "$(banner_pane)") || fail "banner text must parse"
+  [ "$out" = "claude $SESSION_ID" ] || fail "parsed the wrong command/session id: '$out'"
+  # The newest banner wins: a pane revived once already carries both.
+  out=$(fm_revive_parse_resume "$(printf 'Resume this session with: claude --resume older-id\n%s\n' "$(banner_pane)")") \
+    || fail "two banners must still parse"
+  [ "$out" = "claude $SESSION_ID" ] || fail "the most recent banner must win, got '$out'"
+  ! fm_revive_parse_resume "just some output" || fail "text with no banner must not parse"
+  ! fm_revive_parse_resume "Resume this session with: claude" || fail "a banner with no --resume token must not parse"
+  ! fm_revive_parse_resume "Resume this session with: claude --resume 'weird;rm -rf'" \
+    || fail "a session id that is not a plain token must be rejected"
+  pass "fm_revive_parse_resume: reads the newest banner's harness and session id, rejects everything else"
+}
+
+test_shell_prompt_with_banner_is_exited() {
+  reset_fakes
+  local d out
+  d=$(new_case exited-shell)
+  FM_FAKE_PANE_COMMAND=zsh
+  FM_FAKE_PANE_TEXT=$(banner_pane)
+  out=$(sig_in_case "$d") \
+    || fail "a shell prompt showing the resume banner must be the exited signature"
+  [ "$out" = "claude $SESSION_ID" ] || fail "exited signature reported '$out'"
+  pass "exited signature: shell foreground process plus resume banner, with the session id parsed"
+}
+
+test_busy_agent_is_never_exited() {
+  reset_fakes
+  local d
+  d=$(new_case busy-agent)
+  # The banner is in the scrollback from an EARLIER exit, and the agent is live.
+  FM_FAKE_PANE_COMMAND=claude
+  FM_FAKE_PANE_TEXT=$(busy_pane)
+  ! sig_in_case "$d" \
+    || fail "a busy agent pane must never read as exited, even with a stale banner on screen"
+  pass "exited signature: a busy agent is never exited (no double-driving a live pipeline)"
+}
+
+test_idle_alive_agent_is_never_exited() {
+  reset_fakes
+  local d
+  d=$(new_case idle-agent)
+  FM_FAKE_PANE_COMMAND=claude
+  FM_FAKE_PANE_TEXT=$(idle_agent_pane)
+  ! sig_in_case "$d" \
+    || fail "an idle but alive agent must never read as exited"
+  pass "exited signature: an idle-but-alive agent is never exited"
+}
+
+test_missing_endpoint_is_never_exited() {
+  reset_fakes
+  local d
+  d=$(new_case missing-endpoint)
+  FM_FAKE_WINDOWS=some-other-window
+  FM_FAKE_PANE_TEXT=$(banner_pane)
+  ! sig_in_case "$d" \
+    || fail "an authoritatively missing endpoint must not read as exited (nothing to resume in place)"
+  pass "exited signature: a missing endpoint is not an in-place revival case"
+}
+
+# --- (e)-(g) the revival ----------------------------------------------------
+
+make_revive_case() {  # <name> -> echoes "<case-dir>|<home>|<worktree>"
+  local name=$1 d home wt
+  d=$(new_case "$name")
+  home="$d"
+  wt="$d/wt"
+  fm_git_init_commit "$wt"
+  fm_write_meta "$home/state/task.meta" \
+    "window=fm:fm-task" \
+    "worktree=$wt" \
+    "project=$d/project" \
+    "harness=claude" \
+    "kind=ship" \
+    "mode=no-mistakes" \
+    "yolo=off" \
+    "model=sonnet" \
+    "effort=high"
+  printf 'working: implementing\n' > "$home/state/task.status"
+  cat > "$d/fakebin/fake-send" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FM_FAKE_STEER_LOG"
+exit 0
+SH
+  chmod +x "$d/fakebin/fake-send"
+  printf '%s|%s|%s\n' "$d" "$home" "$wt"
+}
+
+# shellcheck disable=SC2031  # the case fakebin prefix is intentional per invocation
+run_revive() {  # <case-dir> <home> [args...]
+  local d=$1 home=$2
+  shift 2
+  PATH="$d/fakebin:$PATH" \
+    FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    FM_REVIVE_WAIT=5 \
+    FM_REVIVE_SEND_BIN="$d/fakebin/fake-send" \
+    FM_FAKE_STEER_LOG="$d/steer.log" \
+    "$REVIVE" task "$@" 2>&1
+}
+
+test_revives_in_the_same_worktree_without_a_provider() {
+  reset_fakes
+  local rec d home wt out status sends
+  rec=$(make_revive_case revive-inplace)
+  IFS='|' read -r d home wt <<EOF
+$rec
+EOF
+  FM_FAKE_PANE_TEXT=$(banner_pane)
+  FM_FAKE_PANE_COMMAND=zsh
+  FM_FAKE_SEND_LOG="$d/send.log"
+  # The fake tmux flips this file's content to `claude` on the first send-keys,
+  # and the fake pane-command reader serves it back, so the wait loop sees the
+  # resumed agent come up.
+  FM_FAKE_ALIVE_AFTER_SEND="$d/alive"
+  : > "$d/send.log"
+  : > "$d/steer.log"
+
+  out=$(run_revive "$d" "$home"); status=$?
+  expect_code 0 "$status" "in-place revival should succeed"
+  assert_contains "$out" "revived task" "revival did not report success"
+  assert_contains "$out" "session=$SESSION_ID" "revival did not resume the banner's session id"
+  assert_contains "$out" "worktree=$wt" "revival did not stay in the recorded worktree"
+
+  sends=$(cat "$d/send.log")
+  assert_contains "$sends" "--resume '$SESSION_ID'" "the resume command was not typed into the pane"
+  assert_contains "$sends" "--dangerously-skip-permissions" "the resume command dropped the autonomy flag"
+  assert_contains "$sends" "CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1" \
+    "the resume command dropped the background-shell reaper mitigation"
+  assert_contains "$sends" "--model 'sonnet' --effort 'high'" \
+    "the revived session lost the task's recorded launch profile"
+  assert_contains "$sends" "fm:fm-task" "the resume command went to a different endpoint"
+
+  assert_grep "revived in place" "$home/state/task.status" "the revival was not recorded on the durable log"
+  [ "$(cat "$home/state/task.revivals")" = 1 ] || fail "the revival was not counted"
+  assert_grep "resumed it in place" "$d/steer.log" "the revived agent was not steered back to its work"
+  pass "fm-revive: resumes the recorded session in the same worktree, records it, and steers the agent back"
+}
+
+test_second_death_escalates_instead_of_reviving_again() {
+  reset_fakes
+  local rec d home wt out status
+  rec=$(make_revive_case revive-second-death)
+  IFS='|' read -r d home wt <<EOF
+$rec
+EOF
+  FM_FAKE_PANE_TEXT=$(banner_pane)
+  FM_FAKE_PANE_COMMAND=zsh
+  FM_FAKE_SEND_LOG="$d/send.log"
+  : > "$d/send.log"
+  : > "$d/steer.log"
+  # The task already used its one in-place revival and died again.
+  printf '1\n' > "$home/state/task.revivals"
+
+  out=$(run_revive "$d" "$home"); status=$?
+  expect_code 3 "$status" "a second death must refuse rather than revive again"
+  assert_contains "$out" "already been revived" "the refusal did not explain itself"
+  [ ! -s "$d/send.log" ] || fail "a refused revival must type nothing into the pane"
+  assert_grep "blocked:" "$home/state/task.status" "the second death was not recorded as a blocker"
+  [ "$(cat "$home/state/task.revivals")" = 1 ] || fail "a refused revival must not bump the counter"
+  pass "fm-revive: a second death on the same task escalates as a blocker instead of retrying"
+}
+
+test_refuses_when_there_is_no_exited_signature() {
+  reset_fakes
+  local rec d home wt out status
+  rec=$(make_revive_case revive-live-agent)
+  IFS='|' read -r d home wt <<EOF
+$rec
+EOF
+  # A live, busy agent with a stale banner on screen: the exact false positive
+  # that would double-drive a validation run.
+  FM_FAKE_PANE_COMMAND=claude
+  FM_FAKE_PANE_TEXT=$(busy_pane)
+  FM_FAKE_SEND_LOG="$d/send.log"
+  : > "$d/send.log"
+
+  out=$(run_revive "$d" "$home"); status=$?
+  expect_code 2 "$status" "a live agent must not be revived"
+  assert_contains "$out" "no exited-agent signature" "the refusal did not name the missing signature"
+  [ ! -s "$d/send.log" ] || fail "a refused revival must type nothing into a live agent's pane"
+  assert_absent "$home/state/task.revivals" "a refused revival must not count as one"
+  pass "fm-revive: refuses to revive a live agent and leaves its pane untouched"
+}
+
+test_dry_run_reports_without_touching_the_pane() {
+  reset_fakes
+  local rec d home wt out status
+  rec=$(make_revive_case revive-dry-run)
+  IFS='|' read -r d home wt <<EOF
+$rec
+EOF
+  FM_FAKE_PANE_TEXT=$(banner_pane)
+  FM_FAKE_PANE_COMMAND=zsh
+  FM_FAKE_SEND_LOG="$d/send.log"
+  : > "$d/send.log"
+
+  out=$(run_revive "$d" "$home" --dry-run); status=$?
+  expect_code 0 "$status" "--dry-run should succeed"
+  assert_contains "$out" "would revive task" "--dry-run did not report the planned revival"
+  [ ! -s "$d/send.log" ] || fail "--dry-run must type nothing into the pane"
+  assert_absent "$home/state/task.revivals" "--dry-run must not count a revival"
+  pass "fm-revive: --dry-run reports the planned resume without touching the endpoint"
+}
+
+test_parses_the_resume_banner
+test_shell_prompt_with_banner_is_exited
+test_busy_agent_is_never_exited
+test_idle_alive_agent_is_never_exited
+test_missing_endpoint_is_never_exited
+test_revives_in_the_same_worktree_without_a_provider
+test_second_death_escalates_instead_of_reviving_again
+test_refuses_when_there_is_no_exited_signature
+test_dry_run_reports_without_touching_the_pane
+
+echo "all fm-revive tests passed"

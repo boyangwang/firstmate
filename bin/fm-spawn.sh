@@ -138,6 +138,8 @@ SUB_HOME_MARKER=".fm-secondmate-home"
 . "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
+# shellcheck source=bin/fm-launch-flags-lib.sh
+. "$SCRIPT_DIR/fm-launch-flags-lib.sh"
 # Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
 # a direct report (see bin/fm-gate-refuse-lib.sh).
 fm_refuse_if_gate_agent
@@ -423,6 +425,14 @@ launch_template() {
     # does NOT suppress the interactive ghost text (verified empirically), so the env
     # var is the correct control. The dim-aware composer reader in fm-tmux-lib.sh is
     # the defense-in-depth backstop for any pane this flag cannot reach.
+    # CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 keeps Claude Code from
+    # terminating a crewmate's own background shell on an OS memory-pressure
+    # signal after 30 idle minutes - the one documented reaper that can stop a
+    # long background round out from under an idle crewmate. It is scoped to
+    # firstmate-launched agents and touches no global config. It is a mitigation,
+    # not a diagnosis: the 2026-08-04 deaths did not match its documented
+    # preconditions, which is why state/<id>.agent-exit instrumentation ships
+    # alongside it (docs/crewmate-session-death.md).
     claude)
       # A secondmate-DOMAIN claude agent launches via the claude-secondmate wrapper instead of
       # plain claude. That covers the secondmate itself (kind=secondmate) and every crewmate it
@@ -431,9 +441,9 @@ launch_template() {
       # secondmate's own backend and tool set; firstmate's own claude launches are unaffected.
       # This mirrors the kind=secondmate branches for codex and pi below.
       if [ "$kind" = secondmate ] || [ -f "$FM_HOME/.fm-secondmate-home" ]; then
-        printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude-secondmate --dangerously-skip-permissions __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+        printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 claude-secondmate --dangerously-skip-permissions __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
       else
-        printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude --dangerously-skip-permissions __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+        printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 claude --dangerously-skip-permissions __MODELFLAG____EFFORTFLAG__"$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
       fi
       ;;
     codex)
@@ -542,54 +552,9 @@ shell_quote() {
   printf "'"
 }
 
-model_flag_for_harness() {
-  local harness=$1 model=$2
-  [ -n "$model" ] && [ "$model" != default ] || return 0
-  case "$harness" in
-    claude|codex|opencode|pi|grok)
-      printf -- '--model %s ' "$(shell_quote "$model")"
-      ;;
-  esac
-}
-
-effort_flag_for_harness() {
-  local harness=$1 effort=$2
-  [ -n "$effort" ] && [ "$effort" != default ] || return 0
-  case "$harness" in
-    claude)
-      case "$effort" in
-        low|medium|high|xhigh|max) printf -- '--effort %s ' "$(shell_quote "$effort")" ;;
-      esac
-      ;;
-    codex)
-      # The installed codex config schema uses model_reasoning_effort, and the
-      # bundled model catalog advertises low|medium|high|xhigh. Omit max rather
-      # than passing an unsupported value.
-      case "$effort" in
-        low|medium|high|xhigh) printf -- '-c %s ' "$(shell_quote "model_reasoning_effort=\"$effort\"")" ;;
-      esac
-      ;;
-    grok)
-      # grok exposes both --effort and --reasoning-effort; firstmate's profile
-      # axis is the reasoning knob. As of grok 0.2.99, --reasoning-effort accepts
-      # only low|medium|high and rejects both xhigh and max, so omit those rather
-      # than passing a known-bad value.
-      case "$effort" in
-        low|medium|high) printf -- '--reasoning-effort %s ' "$(shell_quote "$effort")" ;;
-      esac
-      ;;
-    pi)
-      # Pi 0.80.6 accepts the full shared effort vocabulary, including max, through
-      # its --thinking flag.
-      case "$effort" in
-        low|medium|high|xhigh|max) printf -- '--thinking %s ' "$(shell_quote "$effort")" ;;
-      esac
-      ;;
-    # opencode's interactive `opencode --prompt` launch has a verified --model
-    # flag but no verified effort flag. Its `opencode run --variant` flag belongs
-    # to a different, non-interactive launch mode, so fm-spawn does not pass it.
-  esac
-}
+# The launch-profile flag table itself lives in bin/fm-launch-flags-lib.sh
+# (fm_launch_model_flag / fm_launch_effort_flag), shared with bin/fm-revive.sh so
+# a revived session keeps the profile this spawn chose.
 
 json_escape() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
@@ -1363,8 +1328,8 @@ sq_piext=$(shell_quote "$STATE/$ID.pi-ext.ts")
 sq_piturnend=$(shell_quote "$PROJ_ABS/.pi/extensions/fm-primary-turnend-guard.ts")
 sq_piwatch=$(shell_quote "$PROJ_ABS/.pi/extensions/fm-primary-pi-watch.ts")
 sq_opinput=$(shell_quote "$FM_ROOT/bin/fm-operational-input.sh")
-MODELFLAG=$(model_flag_for_harness "$HARNESS" "$MODEL")
-EFFORTFLAG=$(effort_flag_for_harness "$HARNESS" "$EFFORT")
+MODELFLAG=$(fm_launch_model_flag "$HARNESS" "$MODEL")
+EFFORTFLAG=$(fm_launch_effort_flag "$HARNESS" "$EFFORT")
 LAUNCH=${LAUNCH//__MODELFLAG__/$MODELFLAG}
 LAUNCH=${LAUNCH//__EFFORTFLAG__/$EFFORTFLAG}
 LAUNCH=${LAUNCH//__BRIEF__/$sq_brief}
@@ -1377,6 +1342,18 @@ if [ "$KIND" = secondmate ]; then
   sq_home=$(shell_quote "$PROJ_ABS")
   LAUNCH="FM_ROOT_OVERRIDE= FM_STATE_OVERRIDE= FM_DATA_OVERRIDE= FM_PROJECTS_OVERRIDE= FM_CONFIG_OVERRIDE= FM_HOME=$sq_home $LAUNCH"
 fi
+# Agent-exit instrumentation, harness-agnostic because it wraps the pane shell's
+# own view of the launch rather than anything the harness does. When the agent
+# process ends for ANY reason, the shell appends one timestamped line with its
+# exit status to state/<id>.agent-exit. That single line is what distinguishes a
+# clean self-exit (0) from something signalling the process (143 = SIGTERM,
+# 137 = SIGKILL) - the exact question two 2026-08-04 crewmate deaths could not
+# answer, because nothing recorded the status at all and the OS kept no record
+# either (docs/crewmate-session-death.md). The status is captured into a variable
+# on the very next command: $? must be read before the timestamp's own command
+# substitution overwrites it.
+sq_agent_exit=$(shell_quote "$STATE/$ID.agent-exit")
+LAUNCH="$LAUNCH; fm_rc=\$?; printf '%s exit=%s\\n' \"\$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"\$fm_rc\" >> $sq_agent_exit"
 # Export GOTMPDIR into the crewmate's pane shell so the agent and every child
 # process (go build, go test, ...) inherit it. Sent before the launch command so
 # the env is set when the agent starts; the brief sleep lets the export land.
