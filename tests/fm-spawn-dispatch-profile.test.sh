@@ -118,7 +118,11 @@ test_no_profile_keeps_claude_profile_defaults() {
   assert_meta_profile "$HOME_DIR/state/$id.meta" claude default default
 
   launch=$(cat "$LAUNCH_LOG")
-  expected="CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false claude --dangerously-skip-permissions \"\$('${ROOT}/bin/fm-operational-input.sh' encode launch-brief < '$HOME_DIR/data/$id/brief.md')\""
+  # The trailing exit-capture clause is part of the canonical launch: it is what
+  # records the agent's own exit status to state/<id>.agent-exit, which is the
+  # only evidence that distinguishes a clean self-exit from a signalled one when
+  # a crewmate session dies (docs/crewmate-session-death.md).
+  expected="CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 claude --dangerously-skip-permissions \"\$('${ROOT}/bin/fm-operational-input.sh' encode launch-brief < '$HOME_DIR/data/$id/brief.md')\"; fm_rc=\$?; printf '%s exit=%s\\n' \"\$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"\$fm_rc\" >> '$HOME_DIR/state/$id.agent-exit'"
   [ "$launch" = "$expected" ] || fail "no-profile claude launch did not use the canonical launch kind"$'\n'"expected: $expected"$'\n'"actual:   $launch"
   pass "no --model/--effort records defaults and types the claude launch instructions"
 }
@@ -204,7 +208,14 @@ test_active_dispatch_profile_allows_raw_launch_command() {
   assert_contains "$out" "spawned $id harness=custom-agent" "spawn did not report raw command harness"
   assert_meta_profile "$HOME_DIR/state/$id.meta" custom-agent default default
   launch=$(cat "$LAUNCH_LOG")
-  [ "$launch" = "custom-agent --flag" ] || fail "raw launch command changed"$'\n'"actual: $launch"
+  # The raw escape hatch keeps its command verbatim and still gets the harness-
+  # agnostic exit capture appended - an unverified adapter is exactly where
+  # evidence about how the agent died is worth the most.
+  case "$launch" in
+    "custom-agent --flag; fm_rc="*) : ;;
+    *) fail "raw launch command changed"$'\n'"actual: $launch" ;;
+  esac
+  assert_contains "$launch" "$HOME_DIR/state/$id.agent-exit" "raw launch lost the agent-exit instrumentation"
   pass "active crew-dispatch profile allows the raw launch-command escape hatch"
 }
 

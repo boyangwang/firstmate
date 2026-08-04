@@ -550,6 +550,26 @@ fm_backend_send_key() {  # <backend> <target> <key> [expected-label]
   esac
 }
 
+# fm_backend_send_text_line: one line of text plus Enter, with NO composer
+# verification. For panes that are not an agent composer at all - the spawn-time
+# shell commands, and bin/fm-revive.sh's relaunch typed into an exited agent's
+# leftover shell prompt - where the submit-verifying path's composer reasoning
+# does not apply. Backends whose adapters need the window label accept it as the
+# trailing argument, exactly as fm-spawn.sh passes it.
+fm_backend_send_text_line() {  # <backend> <target> <text> [expected-label]
+  local backend=$1
+  shift
+  fm_backend_source "$backend" || return 1
+  case "$backend" in
+    tmux) fm_backend_tmux_send_text_line "$@" ;;
+    herdr) fm_backend_herdr_send_text_line "$@" ;;
+    zellij) fm_backend_zellij_send_text_line "$@" ;;
+    orca) fm_backend_orca_send_text_line "$@" ;;
+    cmux) fm_backend_cmux_send_text_line "$@" ;;
+    *) echo "error: no send-text-line implementation for backend '$backend'" >&2; return 1 ;;
+  esac
+}
+
 # fm_backend_send_text_submit: type text once, then submit and verify,
 # retrying only the submission (never retyping). Echoes the verdict
 # (empty|pending|unknown|send-failed for submit-verifying adapters).

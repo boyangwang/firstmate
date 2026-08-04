@@ -142,6 +142,12 @@ Natural language is acceptable if uncertain.
 | Exit command | `/exit` |
 | Interrupt | single Escape |
 | Skill invocation | `/<skill>` (e.g. `/no-mistakes`) |
+| Exit banner | `Resume this session with: claude --resume <session-id>`, left on the pane above the returned shell prompt (observed on both 2026-08-04 crewmate deaths, Claude Code 2.1.221) |
+| Resume | `claude --dangerously-skip-permissions --resume <session-id>`, typed into the same endpoint |
+
+A claude crewmate session can end on its own while idle, leaving that banner over a live shell prompt with the worktree, branch, commits, and any running validation intact.
+`bin/fm-revive-lib.sh` owns the exited-agent signature and the in-place resume form, `bin/fm-revive.sh` performs the revival, and `docs/crewmate-session-death.md` owns the evidence, the instrumentation, and the open question.
+Firstmate also launches every claude crewmate and secondmate with `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`, the documented switch for the background-shell pressure reaper, scoped the same way as the prompt-suggestion flag below.
 
 First launch in a fresh worktree, or first ever on a machine, may show a trust or bypass-permissions confirmation.
 After every spawn, peek the pane within about 20 seconds.
