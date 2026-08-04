@@ -318,6 +318,12 @@ clear_pause_tracking() {  # <window>
 # Reconcile a declared pause or captain-held status with authoritative crew state.
 # Only a confidently dead ordinary crew may recover paused classification after
 # fm-crew-state has fallen back to stopped or unknown.
+# A DECLARED pause outranks an `exited` verdict here: that crew is intentionally
+# idle, so its dead agent keeps the bounded PAUSE_RESURFACE_SECS cadence instead
+# of being surfaced with the in-place revival instruction, which could restart
+# work the captain wanted held. An exited verdict is itself proof the agent is
+# gone (bin/fm-revive-lib.sh's two-fact signature), which is exactly the
+# confirmed-dead condition the bounded cadence already requires.
 pause_state_class() {  # <window> <task>
   local win=$1 task=$2 key last recheck_file class agent_alive
   key=${win//:/_}
@@ -356,7 +362,9 @@ pause_state_class() {  # <window> <task>
       return
     fi
   fi
-  [ "$class" = none ] && [ "${agent_alive:-unknown}" = dead ] && class=paused
+  if [ "$class" = exited ] || { [ "$class" = none ] && [ "${agent_alive:-unknown}" = dead ]; }; then
+    class=paused
+  fi
   case "$class" in
     paused) date +%s > "$recheck_file" ;;
     *) rm -f "$recheck_file" ;;
@@ -371,11 +379,19 @@ pause_state_class() {  # <window> <task>
 # in place, never spawn a replacement worker onto a second worktree. Detection
 # happens in fm-crew-state.sh (via bin/fm-revive-lib.sh's two-fact signature) and
 # reaches here as pause_state_class's `exited` class.
+# One exception, because the signature cannot see it: a crew whose last status
+# verb is TERMINAL reported an end and then ended its own session, which leaves
+# an identical endpoint. Reviving that would resume a finished worker onto
+# finished work, so it surfaces as an ordinary stale wake and firstmate peeks and
+# tears down as before. bin/fm-revive.sh refuses the same case at its own door.
 surface_exited_stale() {  # <window> <task> <hash>
   local win=$1 task=$2 h=$3 key reason
   key=$(printf '%s' "$win" | tr ':/.' '___')
   clear_pause_tracking "$win"
   reason="stale: $win (exited-agent: the worker's session exited while its worktree and any running validation survived - revive it in place with bin/fm-revive.sh $task, never spawn a replacement)"
+  if status_is_terminal_verb "$(last_status_line "$STATE/$task.status")"; then
+    reason="stale: $win"
+  fi
   fm_wake_append stale "$win" "$reason" || exit 1
   printf '%s' "$h" > "$STATE/.stale-$key"
   rm -f "$STATE/.stale-since-$key"

@@ -546,10 +546,11 @@ secondmate_registry_value() {
   printf '%s\n' "$value"
 }
 
+# The quoting itself, like the launch-profile flag table below, lives in
+# bin/fm-launch-flags-lib.sh so one owner serves both spawn and in-place revival.
+# This name stays because every call site in this script reads better with it.
 shell_quote() {
-  printf "'"
-  printf '%s' "$1" | sed "s/'/'\\\\''/g"
-  printf "'"
+  fm_launch_shell_quote "$1"
 }
 
 # The launch-profile flag table itself lives in bin/fm-launch-flags-lib.sh

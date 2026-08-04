@@ -15,7 +15,13 @@
 #       worktree provider;
 #   (f) a second death on the same task refuses and records a blocker instead of
 #       reviving again;
-#   (g) a refusal when the endpoint shows no exited-agent signature at all.
+#   (g) a refusal when the endpoint shows no exited-agent signature at all;
+#   (h) a refusal when the task's last status verb is terminal - a worker that
+#       reported an end and then exited leaves the same signature as one that
+#       died mid-run, and resuming it would put a finished worker onto finished
+#       work;
+#   (i) a backend send that fails leaves the revival budget unspent, so the next
+#       genuine death is not refused for a relaunch that was never typed.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -83,6 +89,9 @@ case "${1:-}" in
     printf '%s\n' "${FM_FAKE_PANE_TEXT:-}" ;;
   send-keys)
     [ -z "${FM_FAKE_SEND_LOG:-}" ] || printf '%s\n' "$*" >> "$FM_FAKE_SEND_LOG"
+    # A backend that cannot type into the endpoint at all (a tmux/herdr/orca
+    # error), so the relaunch never reaches the pane.
+    [ -z "${FM_FAKE_SEND_FAIL:-}" ] || { printf 'fake tmux: send-keys failed\n' >&2; exit 9; }
     # A relaunch makes the endpoint agent-bearing again, exactly as a real
     # `claude --resume` would, so fm-revive's wait loop can observe it.
     [ -z "${FM_FAKE_ALIVE_AFTER_SEND:-}" ] || printf '%s\n' claude > "$FM_FAKE_ALIVE_AFTER_SEND"
@@ -108,7 +117,8 @@ reset_fakes() {
   FM_FAKE_WINDOWS=fm-task
   FM_FAKE_SEND_LOG=""
   FM_FAKE_ALIVE_AFTER_SEND=""
-  export FM_FAKE_PANE_COMMAND FM_FAKE_PANE_TEXT FM_FAKE_WINDOWS FM_FAKE_SEND_LOG FM_FAKE_ALIVE_AFTER_SEND
+  FM_FAKE_SEND_FAIL=""
+  export FM_FAKE_PANE_COMMAND FM_FAKE_PANE_TEXT FM_FAKE_WINDOWS FM_FAKE_SEND_LOG FM_FAKE_ALIVE_AFTER_SEND FM_FAKE_SEND_FAIL
 }
 
 new_case() {  # <name> -> echoes case dir with state/ and a fakebin
@@ -224,6 +234,7 @@ run_revive() {  # <case-dir> <home> [args...]
   PATH="$d/fakebin:$PATH" \
     FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     FM_REVIVE_WAIT=5 \
+    FM_REVIVE_MAX="${FM_REVIVE_MAX_FOR_CASE:-1}" \
     FM_REVIVE_SEND_BIN="$d/fakebin/fake-send" \
     FM_FAKE_STEER_LOG="$d/steer.log" \
     "$REVIVE" task "$@" 2>&1
@@ -313,6 +324,93 @@ EOF
   pass "fm-revive: refuses to revive a live agent and leaves its pane untouched"
 }
 
+# (h) A worker that reported `done:` and then ended its own session leaves the
+# EXACT endpoint signature of one that died mid-run. Only the status log can tell
+# the two apart, so the refusal reads it - and reads it through the classifier's
+# verb vocabulary rather than a second copy of the verb list.
+test_refuses_a_worker_that_reported_a_terminal_status() {
+  reset_fakes
+  local rec d home wt out status verb
+  for verb in done failed needs-decision blocked; do
+    rec=$(make_revive_case "revive-terminal-$verb")
+    IFS='|' read -r d home wt <<EOF
+$rec
+EOF
+    FM_FAKE_PANE_TEXT=$(banner_pane)
+    FM_FAKE_PANE_COMMAND=zsh
+    FM_FAKE_SEND_LOG="$d/send.log"
+    : > "$d/send.log"
+    printf '%s: the work reached a reported end\n' "$verb" >> "$home/state/task.status"
+
+    out=$(run_revive "$d" "$home"); status=$?
+    expect_code 5 "$status" "a worker that reported '$verb:' must not be revived"
+    assert_contains "$out" "terminal status" "the '$verb:' refusal did not name the terminal status"
+    [ ! -s "$d/send.log" ] || fail "a terminal-status refusal must type nothing into the pane"
+    assert_absent "$home/state/task.revivals" "a terminal-status refusal must not count as a revival"
+    assert_no_grep "revived in place" "$home/state/task.status" \
+      "a terminal-status refusal must not record a revival on the durable log"
+  done
+  pass "fm-revive: refuses a worker whose last status verb is terminal, touching neither the pane nor the revival count"
+}
+
+# (i) The budget is spent by the RELAUNCH. A send that never reached the endpoint
+# must leave the count where it was, or the next genuine death is refused for an
+# attempt that was never typed - and refused with a false blocked: line.
+test_failed_send_does_not_burn_the_revival_budget() {
+  reset_fakes
+  local rec d home wt out status
+  rec=$(make_revive_case revive-send-fails)
+  IFS='|' read -r d home wt <<EOF
+$rec
+EOF
+  FM_FAKE_PANE_TEXT=$(banner_pane)
+  FM_FAKE_PANE_COMMAND=zsh
+  FM_FAKE_SEND_LOG="$d/send.log"
+  FM_FAKE_SEND_FAIL=1
+  : > "$d/send.log"
+  : > "$d/steer.log"
+
+  out=$(run_revive "$d" "$home"); status=$?
+  expect_code 6 "$status" "a backend send failure must report itself, not abort silently"
+  assert_contains "$out" "could not type the resume command" "the send failure did not explain itself"
+  assert_absent "$home/state/task.revivals" "a relaunch that was never typed must not spend the revival budget"
+  assert_grep "could not be revived" "$home/state/task.status" "the failed send left no truthful record"
+  assert_no_grep "revived in place" "$home/state/task.status" "a failed send must not claim a revival"
+  [ ! -s "$d/steer.log" ] || fail "a failed send must not steer an agent that was never resumed"
+
+  # And the next genuine attempt still has its one revival available.
+  FM_FAKE_SEND_FAIL=""
+  FM_FAKE_ALIVE_AFTER_SEND="$d/alive"
+  out=$(run_revive "$d" "$home"); status=$?
+  expect_code 0 "$status" "the retry after a failed send must still be allowed its one revival"
+  [ "$(cat "$home/state/task.revivals")" = 1 ] || fail "the retry did not record the first real revival"
+  pass "fm-revive: a backend send failure is reported, spends no revival, and leaves the retry available"
+}
+
+# A non-numeric FM_REVIVE_MAX must not fail the budget comparison and surface as
+# the benign "nothing to revive" exit; it falls back to the documented default.
+test_non_numeric_revive_max_falls_back_to_the_default() {
+  reset_fakes
+  local rec d home wt out status
+  rec=$(make_revive_case revive-bad-max)
+  IFS='|' read -r d home wt <<EOF
+$rec
+EOF
+  FM_FAKE_PANE_TEXT=$(banner_pane)
+  FM_FAKE_PANE_COMMAND=zsh
+  FM_FAKE_SEND_LOG="$d/send.log"
+  : > "$d/send.log"
+  printf '1\n' > "$home/state/task.revivals"
+
+  FM_REVIVE_MAX_FOR_CASE=one
+  out=$(run_revive "$d" "$home"); status=$?
+  FM_REVIVE_MAX_FOR_CASE=
+  expect_code 3 "$status" "a non-numeric FM_REVIVE_MAX must still refuse a second death as a budget blocker"
+  assert_contains "$out" "already been revived" "the budget refusal did not explain itself"
+  [ ! -s "$d/send.log" ] || fail "a refused revival must type nothing into the pane"
+  pass "fm-revive: a non-numeric FM_REVIVE_MAX falls back to the default instead of misreporting the refusal"
+}
+
 test_dry_run_reports_without_touching_the_pane() {
   reset_fakes
   local rec d home wt out status
@@ -341,6 +439,9 @@ test_missing_endpoint_is_never_exited
 test_revives_in_the_same_worktree_without_a_provider
 test_second_death_escalates_instead_of_reviving_again
 test_refuses_when_there_is_no_exited_signature
+test_refuses_a_worker_that_reported_a_terminal_status
+test_failed_send_does_not_burn_the_revival_budget
+test_non_numeric_revive_max_falls_back_to_the_default
 test_dry_run_reports_without_touching_the_pane
 
 echo "all fm-revive tests passed"

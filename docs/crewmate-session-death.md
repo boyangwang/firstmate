@@ -125,10 +125,17 @@ It takes the same per-task lock `bin/fm-spawn.sh` takes, so a revival and a spaw
 Its refusals are the contract:
 
 - no exited-agent signature, including a live agent (exit 2);
+- the task's last status line carries a terminal verb - `done`, `failed`, `needs-decision`, or `blocked` (exit 5);
 - the task's revival budget is spent - `FM_REVIVE_MAX`, default 1 (exit 3);
 - `kind=secondmate`, which the secondmate-provisioning skill owns;
 - a harness with no recorded resume form, or a conflict between the recorded harness and the banner the endpoint printed;
 - a missing worktree, because there is then nothing intact to resume into.
+
+The terminal-verb refusal exists because the signature cannot see the difference on its own.
+A crewmate that reported `done:` and then ended its own session leaves exactly the same agent-free pane and resume banner as one that died mid-run, so resuming it would put a finished worker back onto finished work.
+`bin/fm-classify-lib.sh` owns that verb vocabulary, and `bin/fm-revive.sh` reads it rather than keeping a second list.
+
+Every other outcome has its own exit code so a caller can branch on it: 0 revived, 1 usage or environment error, 4 the relaunch was typed but no agent came back, 6 the relaunch could not be typed at all (no revival is spent, and the counter is rolled back), 7 the agent came back but the follow-up steer did not land.
 
 A second death on the same task is a real blocker rather than another silent retry, so that refusal also appends a `blocked:` line to the task's durable log before exiting non-zero.
 A successful revival appends its own `working:` line and counts itself in `state/<id>.revivals`, so a pathological revive loop is visible in the record rather than hidden.
@@ -139,6 +146,9 @@ Instead the deterministic half - detection, classification, and the exact recove
 
 One deliberate exception: a crew that declared `paused:` or is `captain-held` keeps the existing bounded dead-agent cadence rather than being revived automatically.
 That crew is intentionally idle, and resuming it could restart work the captain wanted held.
+`pause_state_class` in `bin/fm-watch.sh` enforces this by testing the declared pause before an `exited` verdict can become actionable, so the wake never carries the revival instruction for a held crew.
+
+A second exception belongs to the same family: a crew whose last status verb is terminal surfaces as an ordinary `stale:` wake with no revival wording, so the supervisor peeks and tears down exactly as before.
 
 ## The cure this is not
 

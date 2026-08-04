@@ -16,6 +16,11 @@
 #     live agent (bin/fm-revive-lib.sh owns that two-fact test). Reviving a live
 #     crewmate is the worst outcome available here, so anything short of proof is
 #     a refusal;
+#   - a task whose last status line carries a TERMINAL verb (done, failed,
+#     needs-decision, blocked). A crewmate that reported one of those and then
+#     ended its own session leaves exactly the same endpoint signature as one that
+#     died mid-run, and resuming it would put a finished worker back onto finished
+#     work. bin/fm-classify-lib.sh owns the verb vocabulary read here;
 #   - a task that has already been revived FM_REVIVE_MAX times (default 1). A
 #     second death on the same task is a real blocker for the captain, not another
 #     silent retry. The refusal records `blocked:` on the task's durable log so the
@@ -25,9 +30,17 @@
 #     recorded harness and the banner the endpoint actually printed;
 #   - a missing worktree, because there is then nothing intact to resume into.
 #
-# Exit codes: 0 revived, 1 usage or environment error, 2 nothing to revive (no
-# exited-agent signature), 3 revival budget spent (escalate to the captain),
-# 4 the relaunch was typed but no agent came back.
+# Exit codes, one per distinguishable outcome so a caller can branch on them:
+#   0  revived;
+#   1  usage or environment error;
+#   2  nothing to revive (no exited-agent signature);
+#   3  revival budget spent (escalate to the captain);
+#   4  the relaunch was typed but no agent came back;
+#   5  refused: the task's last status line is terminal, so this is a finished
+#      worker rather than a death to revive;
+#   6  the relaunch could not be typed at all (the backend send failed); the
+#      session is still exited and no revival was spent;
+#   7  the agent came back but the follow-up steer did not land; resend it.
 #
 # Tunables: FM_REVIVE_MAX (revivals allowed per task, default 1),
 # FM_REVIVE_WAIT (seconds to wait for the resumed agent, default 45),
@@ -40,7 +53,7 @@ set -eu
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 case "${1:-}" in
@@ -58,6 +71,8 @@ SUB_HOME_MARKER=".fm-secondmate-home"
 . "$SCRIPT_DIR/fm-backend.sh"
 # shellcheck source=bin/fm-revive-lib.sh
 . "$SCRIPT_DIR/fm-revive-lib.sh"
+# shellcheck source=bin/fm-classify-lib.sh
+. "$SCRIPT_DIR/fm-classify-lib.sh"
 # shellcheck source=bin/fm-gate-refuse-lib.sh
 . "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
 # Fail closed before any fleet mutation: a no-mistakes gate agent must never
@@ -96,6 +111,20 @@ fi
 if [ -z "$WT" ] || [ ! -d "$WT" ]; then
   echo "error: task '$ID' has no surviving worktree at '${WT:-<unrecorded>}'; in-place revival needs the original worktree and will not allocate another" >&2
   exit 1
+fi
+
+# A worker that reported a terminal state and then ended its own session leaves
+# the SAME endpoint signature as one that died mid-run, so the signature alone
+# cannot separate the two. The status log can: a terminal verb means the work
+# reached a reported end, and resuming that session would put a finished worker
+# back onto finished work - worse than the bare stale wake this recovery replaced.
+# Checked before the lock, the endpoint read, and the counter, so a refusal here
+# touches neither the pane nor state/<id>.revivals.
+LAST_STATUS=$(last_status_line "$STATUS")
+if status_is_terminal_verb "$LAST_STATUS"; then
+  echo "refusing: task '$ID' last reported a terminal status ($LAST_STATUS); a session that ended after that is a finished worker, not a death to revive." >&2
+  echo "Peek the endpoint and tear it down, or reopen the task deliberately, instead of resuming a finished session onto finished work." >&2
+  exit 5
 fi
 
 # One launch per task at a time. Deliberately the SAME lock bin/fm-spawn.sh takes,
@@ -170,7 +199,16 @@ fi
 # --- revive -----------------------------------------------------------------
 
 COUNT=$(fm_revive_count_bump "$STATE" "$ID")
-fm_backend_send_text_line "$BACKEND" "$TARGET" "$RESUME_CMD" "$LABEL"
+# The budget is spent by the relaunch itself, so a send that never reached the
+# endpoint must not charge the task for it - otherwise the next genuine death
+# refuses on a revival that was never typed. Checked explicitly rather than left
+# to `set -e`, which would abort here with the adapter's own status and no record.
+if ! fm_backend_send_text_line "$BACKEND" "$TARGET" "$RESUME_CMD" "$LABEL"; then
+  fm_revive_count_set "$STATE" "$ID" "$PRIOR" || true
+  printf 'working: the exited worker session could not be revived - typing the resume command into %s failed, so no relaunch was attempted and the revival budget is untouched\n' "$TARGET" >> "$STATUS"
+  echo "error: could not type the resume command for '$ID' into $TARGET via backend '$BACKEND'; the session is still exited and no revival was spent" >&2
+  exit 6
+fi
 
 # Wait for a real agent process to come back before steering it, so the steer is
 # never typed into the shell that is still sitting there.
@@ -199,5 +237,5 @@ if FM_HOME="$FM_HOME" "${FM_REVIVE_SEND_BIN:-$SCRIPT_DIR/fm-send.sh}" "$ID" "$ST
   echo "revived $ID harness=$HARNESS session=$SESSION_ID revival=$COUNT/$FM_REVIVE_MAX target=$TARGET worktree=$WT"
 else
   echo "revived $ID harness=$HARNESS session=$SESSION_ID revival=$COUNT/$FM_REVIVE_MAX target=$TARGET worktree=$WT (the follow-up steer did not land; send it again)" >&2
-  exit 4
+  exit 7
 fi

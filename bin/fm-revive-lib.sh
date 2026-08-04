@@ -139,7 +139,11 @@ fm_revive_resume_command() {  # <harness> <session-id> <secondmate-domain> [mode
 
 # Default in-place revivals allowed per task. One: the first death is recoverable
 # noise, a second death on the same task is a real blocker worth surfacing.
+# Sanitized like every other numeric tunable here, because a non-numeric value
+# would otherwise abort the budget comparison with an "integer expression
+# expected" error that reads as the benign "nothing to revive" outcome.
 FM_REVIVE_MAX=${FM_REVIVE_MAX:-1}
+case "$FM_REVIVE_MAX" in ''|*[!0-9]*) FM_REVIVE_MAX=1 ;; esac
 
 fm_revive_count() {  # <state-dir> <id>
   local n
@@ -155,4 +159,21 @@ fm_revive_count_bump() {  # <state-dir> <id> -> prints the new count
   n=$(( $(fm_revive_count "$1" "$2") + 1 ))
   printf '%s\n' "$n" > "$1/$2.revivals" || return 1
   printf '%s' "$n"
+}
+
+# fm_revive_count_set: force the recorded count back to a known value. The budget
+# is spent by the RELAUNCH, so a caller that bumped the counter and then could not
+# type the relaunch at all must restore the prior count rather than charge a task
+# for an attempt that never reached its endpoint. A count of 0 removes the file, so
+# a never-revived task keeps no record.
+fm_revive_count_set() {  # <state-dir> <id> <count>
+  local n=${3:-}
+  case "$n" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  if [ "$n" = 0 ]; then
+    rm -f "$1/$2.revivals"
+    return 0
+  fi
+  printf '%s\n' "$n" > "$1/$2.revivals"
 }

@@ -41,11 +41,18 @@ This is not a wedge and not a finish, and it does not need the escalation ladder
 
 Run `bin/fm-revive.sh <id>`.
 It resumes the harness's own printed session in the same endpoint and worktree, records the revival, and steers the resumed worker back to its parked step.
-It refuses rather than guessing: a live agent, a spent revival budget, a secondmate, an unrecorded resume form, or a missing worktree each stop it with the reason on stderr.
+It refuses rather than guessing: a live agent, a task whose last status verb is terminal, a spent revival budget, a secondmate, an unrecorded resume form, or a missing worktree each stop it with the reason on stderr.
 Never answer an exited agent with a fresh spawn - allocating another worktree splits one task across two copies of its work and can put two workers on one validation run.
+
+A refusal on a terminal status (exit 5) means the worker reported `done:`, `failed:`, `needs-decision:`, or `blocked:` and then ended its own session, so there is nothing to resume.
+Read that status line and finish the task the ordinary way instead.
 
 A refusal at the revival budget (exit 3) means this task's session has now died twice.
 That is a real blocker: relay it to the captain with the evidence under `AGENTS.md` section 9 rather than retrying.
+
+The remaining codes distinguish the rest: 2 no exited-agent signature, 6 the relaunch could never be typed into the endpoint (nothing was spent, so a retry is safe once the backend answers), and 7 the worker did come back but the steer did not land, so resend the steer rather than reviving again.
+
+A crew that declared `paused:` or is `captain-held` is deliberately not revived even when its agent has exited, and its stale wake keeps the bounded pause cadence with no revival wording.
 
 `docs/crewmate-session-death.md` owns the evidence, the `state/<id>.agent-exit` instrumentation to read after a death, and the per-harness banner and resume forms.
 
