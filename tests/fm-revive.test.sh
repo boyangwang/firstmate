@@ -394,7 +394,7 @@ test_finished_worker_predicate() {
 test_refuses_only_a_finished_worker() {
   reset_fakes
   local rec d home wt out status verb
-  for verb in done failed; do
+  for verb in "done" "failed"; do
     rec=$(make_revive_case "revive-finished-$verb")
     IFS='|' read -r d home wt <<EOF
 $rec
