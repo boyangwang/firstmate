@@ -125,15 +125,25 @@ It takes the same per-task lock `bin/fm-spawn.sh` takes, so a revival and a spaw
 Its refusals are the contract:
 
 - no exited-agent signature, including a live agent (exit 2);
-- the task's last status line carries a terminal verb - `done`, `failed`, `needs-decision`, or `blocked` (exit 5);
+- a finished worker: the task reported a result and its agent then exited cleanly on its own (exit 5);
 - the task's revival budget is spent - `FM_REVIVE_MAX`, default 1 (exit 3);
 - `kind=secondmate`, which the secondmate-provisioning skill owns;
 - a harness with no recorded resume form, or a conflict between the recorded harness and the banner the endpoint printed;
 - a missing worktree, because there is then nothing intact to resume into.
 
-The terminal-verb refusal exists because the signature cannot see the difference on its own.
+The finished-worker refusal exists because the signature cannot see the difference on its own.
 A crewmate that reported `done:` and then ended its own session leaves exactly the same agent-free pane and resume banner as one that died mid-run, so resuming it would put a finished worker back onto finished work.
-`bin/fm-classify-lib.sh` owns that verb vocabulary, and `bin/fm-revive.sh` reads it rather than keeping a second list.
+
+That refusal requires TWO facts, and every uncertainty leaves the task revivable.
+
+The first is a reported RESULT: a `done:` or `failed:` last status line.
+`needs-decision:` and `blocked:` are deliberately excluded, because they mean the crew is parked awaiting firstmate, and a crew whose harness died while parked there is exactly the case worth reviving.
+
+The second is a clean self-exit recorded in `state/<id>.agent-exit`, whose most recent line must read `exit=0`.
+The status log alone is not proof: a crew's log gets no new entry once firstmate hands it to a validation round, so a pre-validation `done:` leftover can stand for the whole duration of that round - the exact state both 2026-08-04 crews were in when they died.
+A signalled exit, an absent file (every task spawned before this instrumentation), an unreadable file, or an unparseable last line all leave the task revivable, because an unnecessary revival is recoverable while a refused revival reproduces the original incident.
+
+`bin/fm-revive-lib.sh` owns this rule as `fm_revive_finished_worker`, borrowing `bin/fm-classify-lib.sh` for the status-line parsing, and both `bin/fm-revive.sh` and `bin/fm-watch.sh` call it so the script and the wake reason can never disagree about one crew.
 
 Every other outcome has its own exit code so a caller can branch on it: 0 revived, 1 usage or environment error, 4 the relaunch was typed but no agent came back, 6 the relaunch could not be typed at all (no revival is spent, and the counter is rolled back), 7 the agent came back but the follow-up steer did not land.
 
@@ -148,7 +158,7 @@ One deliberate exception: a crew that declared `paused:` or is `captain-held` ke
 That crew is intentionally idle, and resuming it could restart work the captain wanted held.
 `pause_state_class` in `bin/fm-watch.sh` enforces this by testing the declared pause before an `exited` verdict can become actionable, so the wake never carries the revival instruction for a held crew.
 
-A second exception belongs to the same family: a crew whose last status verb is terminal surfaces as an ordinary `stale:` wake with no revival wording, so the supervisor peeks and tears down exactly as before.
+A second exception belongs to the same family: a crew that reported a result and then exited cleanly surfaces as an ordinary `stale:` wake with no revival wording, so the supervisor peeks and tears down exactly as before.
 
 ## The cure this is not
 

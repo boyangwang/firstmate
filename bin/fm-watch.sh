@@ -55,6 +55,11 @@ mkdir -p "$STATE"
 # without sourcing the entire watcher graph.
 # shellcheck source=bin/fm-push-transition-lib.sh
 . "$SCRIPT_DIR/fm-push-transition-lib.sh"
+# The revival contract, for the one question this watcher asks of it: whether an
+# exited crew is a finished worker rather than a death (bin/fm-revive-lib.sh owns
+# that rule, and bin/fm-revive.sh's own refusal reads the same one).
+# shellcheck source=bin/fm-revive-lib.sh
+. "$SCRIPT_DIR/fm-revive-lib.sh"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-x-lib.sh
@@ -379,17 +384,18 @@ pause_state_class() {  # <window> <task>
 # in place, never spawn a replacement worker onto a second worktree. Detection
 # happens in fm-crew-state.sh (via bin/fm-revive-lib.sh's two-fact signature) and
 # reaches here as pause_state_class's `exited` class.
-# One exception, because the signature cannot see it: a crew whose last status
-# verb is TERMINAL reported an end and then ended its own session, which leaves
-# an identical endpoint. Reviving that would resume a finished worker onto
-# finished work, so it surfaces as an ordinary stale wake and firstmate peeks and
-# tears down as before. bin/fm-revive.sh refuses the same case at its own door.
+# One exception, because the signature cannot see it: a crew that reported a
+# result and then exited cleanly on its own is a FINISHED worker on an identical
+# endpoint, so it surfaces as an ordinary stale wake and firstmate peeks and
+# tears down as before. bin/fm-revive-lib.sh owns that two-fact test and
+# bin/fm-revive.sh refuses the same case at its own door, so the wake reason and
+# the script can never disagree about one crew.
 surface_exited_stale() {  # <window> <task> <hash>
   local win=$1 task=$2 h=$3 key reason
   key=$(printf '%s' "$win" | tr ':/.' '___')
   clear_pause_tracking "$win"
   reason="stale: $win (exited-agent: the worker's session exited while its worktree and any running validation survived - revive it in place with bin/fm-revive.sh $task, never spawn a replacement)"
-  if status_is_terminal_verb "$(last_status_line "$STATE/$task.status")"; then
+  if fm_revive_finished_worker "$STATE" "$task"; then
     reason="stale: $win"
   fi
   fm_wake_append stale "$win" "$reason" || exit 1

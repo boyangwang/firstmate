@@ -16,10 +16,11 @@
 #   (f) a second death on the same task refuses and records a blocker instead of
 #       reviving again;
 #   (g) a refusal when the endpoint shows no exited-agent signature at all;
-#   (h) a refusal when the task's last status verb is terminal - a worker that
-#       reported an end and then exited leaves the same signature as one that
-#       died mid-run, and resuming it would put a finished worker onto finished
-#       work;
+#   (h) a refusal ONLY for a finished worker - a reported result (done:/failed:)
+#       paired with a recorded clean self-exit. A crew parked at needs-decision
+#       or blocked, and a stale done: leftover whose exit was signalled or never
+#       recorded, all stay revivable, because that leftover is the exact state
+#       the 2026-08-04 crews died in;
 #   (i) a backend send that fails leaves the revival budget unspent, so the next
 #       genuine death is not refused for a relaunch that was never typed.
 set -u
@@ -30,6 +31,10 @@ set -u
 . "$ROOT/bin/fm-backend.sh"
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-revive-lib.sh"
+# The finished-worker test borrows this library's status-line parsing, exactly as
+# both production consumers do.
+# shellcheck source=/dev/null
+. "$ROOT/bin/fm-classify-lib.sh"
 
 REVIVE="$ROOT/bin/fm-revive.sh"
 TMP_ROOT=$(fm_test_tmproot fm-revive)
@@ -324,15 +329,50 @@ EOF
   pass "fm-revive: refuses to revive a live agent and leaves its pane untouched"
 }
 
-# (h) A worker that reported `done:` and then ended its own session leaves the
-# EXACT endpoint signature of one that died mid-run. Only the status log can tell
-# the two apart, so the refusal reads it - and reads it through the classifier's
-# verb vocabulary rather than a second copy of the verb list.
-test_refuses_a_worker_that_reported_a_terminal_status() {
+# (h) The finished-worker rule as a pure predicate. Both production consumers
+# call this one function, so pinning it here pins the wake wording and the
+# script's refusal at once.
+test_finished_worker_predicate() {
+  local dir state
+  dir=$(new_case finished-worker-predicate); state="$dir/state"
+
+  printf 'done: shipped\n' > "$state/a.status"
+  printf '2026-08-04T09:00:00Z exit=0\n' > "$state/a.agent-exit"
+  fm_revive_finished_worker "$state" a || fail "done: plus a clean exit=0 is a finished worker"
+  printf 'failed: could not build\n' > "$state/a.status"
+  fm_revive_finished_worker "$state" a || fail "failed: plus a clean exit=0 is a finished worker"
+
+  # Parked, not finished: these are exactly the deaths worth reviving.
+  printf 'needs-decision: pick A or B\n' > "$state/a.status"
+  ! fm_revive_finished_worker "$state" a || fail "a crew parked at needs-decision: must stay revivable"
+  printf 'blocked: no credentials\n' > "$state/a.status"
+  ! fm_revive_finished_worker "$state" a || fail "a crew parked at blocked: must stay revivable"
+  printf 'working: compiling\n' > "$state/a.status"
+  ! fm_revive_finished_worker "$state" a || fail "a working: crew must stay revivable"
+
+  # A done: line is not proof on its own - the exit record has to agree, and every
+  # uncertainty fails toward reviving.
+  printf 'done: shipped\n' > "$state/a.status"
+  printf '2026-08-04T09:00:00Z exit=143\n' > "$state/a.agent-exit"
+  ! fm_revive_finished_worker "$state" a || fail "a signalled exit is not a clean finish"
+  printf '2026-08-04T09:00:00Z exit=0\n2026-08-04T09:30:00Z exit=137\n' > "$state/a.agent-exit"
+  ! fm_revive_finished_worker "$state" a || fail "the MOST RECENT exit record must decide"
+  printf 'agent gone, no status recorded\n' > "$state/a.agent-exit"
+  ! fm_revive_finished_worker "$state" a || fail "an unparseable exit line is not a clean finish"
+  : > "$state/a.agent-exit"
+  ! fm_revive_finished_worker "$state" a || fail "an empty exit record is not a clean finish"
+  rm -f "$state/a.agent-exit"
+  ! fm_revive_finished_worker "$state" a || fail "a task with no exit record at all must stay revivable"
+  pass "fm_revive_finished_worker: only a reported result plus a recorded clean self-exit; every uncertainty stays revivable"
+}
+
+# The same rule end to end. A worker that reported a result and then exited
+# cleanly is refused; a parked crew and a stale done: leftover are revived.
+test_refuses_only_a_finished_worker() {
   reset_fakes
   local rec d home wt out status verb
-  for verb in done failed needs-decision blocked; do
-    rec=$(make_revive_case "revive-terminal-$verb")
+  for verb in done failed; do
+    rec=$(make_revive_case "revive-finished-$verb")
     IFS='|' read -r d home wt <<EOF
 $rec
 EOF
@@ -341,16 +381,55 @@ EOF
     FM_FAKE_SEND_LOG="$d/send.log"
     : > "$d/send.log"
     printf '%s: the work reached a reported end\n' "$verb" >> "$home/state/task.status"
+    printf '2026-08-04T09:00:00Z exit=0\n' > "$home/state/task.agent-exit"
 
     out=$(run_revive "$d" "$home"); status=$?
-    expect_code 5 "$status" "a worker that reported '$verb:' must not be revived"
-    assert_contains "$out" "terminal status" "the '$verb:' refusal did not name the terminal status"
-    [ ! -s "$d/send.log" ] || fail "a terminal-status refusal must type nothing into the pane"
-    assert_absent "$home/state/task.revivals" "a terminal-status refusal must not count as a revival"
+    expect_code 5 "$status" "a '$verb:' worker that exited cleanly must not be revived"
+    assert_contains "$out" "finished worker" "the '$verb:' refusal did not name the finished worker"
+    assert_contains "$out" "exited cleanly" "the '$verb:' refusal did not name the clean self-exit"
+    [ ! -s "$d/send.log" ] || fail "a finished-worker refusal must type nothing into the pane"
+    assert_absent "$home/state/task.revivals" "a finished-worker refusal must not count as a revival"
     assert_no_grep "revived in place" "$home/state/task.status" \
-      "a terminal-status refusal must not record a revival on the durable log"
+      "a finished-worker refusal must not record a revival on the durable log"
   done
-  pass "fm-revive: refuses a worker whose last status verb is terminal, touching neither the pane nor the revival count"
+  pass "fm-revive: refuses a worker that reported a result and then exited cleanly on its own"
+}
+
+# The cases the earlier, broader guard would have refused - including the exact
+# 2026-08-04 shape, where a pre-validation done: leftover was still the last line
+# when the harness died.
+test_revives_a_parked_crew_and_a_stale_terminal_leftover() {
+  reset_fakes
+  local rec d home wt out status label last_line exit_line fixture
+  # "<case>|<last status line>|<agent-exit content, empty for no record>"
+  for fixture in \
+    "revive-parked-decision|needs-decision: pick A or B|2026-08-04T09:00:00Z exit=0" \
+    "revive-parked-blocked|blocked: no credentials|2026-08-04T09:00:00Z exit=0" \
+    "revive-signalled-done|done: shipped before the validation round|2026-08-04T09:00:00Z exit=143" \
+    "revive-unrecorded-done|done: shipped before the validation round|"; do
+    IFS='|' read -r label last_line exit_line <<EOF
+$fixture
+EOF
+    rec=$(make_revive_case "$label")
+    IFS='|' read -r d home wt <<EOF
+$rec
+EOF
+    FM_FAKE_PANE_TEXT=$(banner_pane)
+    FM_FAKE_PANE_COMMAND=zsh
+    FM_FAKE_SEND_LOG="$d/send.log"
+    FM_FAKE_ALIVE_AFTER_SEND="$d/alive"
+    : > "$d/send.log"
+    : > "$d/steer.log"
+    printf '%s\n' "$last_line" >> "$home/state/task.status"
+    [ -z "$exit_line" ] || printf '%s\n' "$exit_line" > "$home/state/task.agent-exit"
+
+    out=$(run_revive "$d" "$home"); status=$?
+    expect_code 0 "$status" "$label should have been revived, not refused"
+    assert_contains "$out" "revived task" "$label did not report a revival"
+    assert_grep "--resume '$SESSION_ID'" "$d/send.log" "$label did not type the resume command"
+    [ "$(cat "$home/state/task.revivals")" = 1 ] || fail "$label did not count its revival"
+  done
+  pass "fm-revive: a parked crew and a stale done: leftover with no clean-exit proof are still revived"
 }
 
 # (i) The budget is spent by the RELAUNCH. A send that never reached the endpoint
@@ -439,7 +518,9 @@ test_missing_endpoint_is_never_exited
 test_revives_in_the_same_worktree_without_a_provider
 test_second_death_escalates_instead_of_reviving_again
 test_refuses_when_there_is_no_exited_signature
-test_refuses_a_worker_that_reported_a_terminal_status
+test_finished_worker_predicate
+test_refuses_only_a_finished_worker
+test_revives_a_parked_crew_and_a_stale_terminal_leftover
 test_failed_send_does_not_burn_the_revival_budget
 test_non_numeric_revive_max_falls_back_to_the_default
 test_dry_run_reports_without_touching_the_pane

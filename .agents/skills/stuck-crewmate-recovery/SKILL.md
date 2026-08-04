@@ -41,11 +41,12 @@ This is not a wedge and not a finish, and it does not need the escalation ladder
 
 Run `bin/fm-revive.sh <id>`.
 It resumes the harness's own printed session in the same endpoint and worktree, records the revival, and steers the resumed worker back to its parked step.
-It refuses rather than guessing: a live agent, a task whose last status verb is terminal, a spent revival budget, a secondmate, an unrecorded resume form, or a missing worktree each stop it with the reason on stderr.
+It refuses rather than guessing: a live agent, a finished worker, a spent revival budget, a secondmate, an unrecorded resume form, or a missing worktree each stop it with the reason on stderr.
 Never answer an exited agent with a fresh spawn - allocating another worktree splits one task across two copies of its work and can put two workers on one validation run.
 
-A refusal on a terminal status (exit 5) means the worker reported `done:`, `failed:`, `needs-decision:`, or `blocked:` and then ended its own session, so there is nothing to resume.
+A refusal as a finished worker (exit 5) means the task reported a result with `done:` or `failed:` AND `state/<id>.agent-exit` records a clean `exit=0` self-exit.
 Read that status line and finish the task the ordinary way instead.
+A crew parked at `needs-decision:` or `blocked:` is NOT covered by that refusal, and neither is a `done:` line whose agent exit was signalled or never recorded: those stay revivable on purpose, because a stale pre-validation status line is not proof the worker finished.
 
 A refusal at the revival budget (exit 3) means this task's session has now died twice.
 That is a real blocker: relay it to the captain with the evidence under `AGENTS.md` section 9 rather than retrying.

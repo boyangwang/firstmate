@@ -28,8 +28,9 @@
 # The banner is also the only trustworthy source of the session id: it is the id
 # the harness itself just wrote, not one firstmate guessed or cached.
 #
-# Callers must already have sourced bin/fm-backend.sh (endpoint reads). The
-# launch-profile flag table is this library's own dependency and is sourced here.
+# Callers must already have sourced bin/fm-backend.sh (endpoint reads) and, for
+# the finished-worker test below, bin/fm-classify-lib.sh (status-line parsing).
+# The launch-profile flag table is this library's own dependency and is sourced here.
 
 # shellcheck source=bin/fm-launch-flags-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-launch-flags-lib.sh"
@@ -128,6 +129,57 @@ fm_revive_resume_command() {  # <harness> <session-id> <secondmate-domain> [mode
       return 1
       ;;
   esac
+}
+
+# --- the finished-worker exclusion ------------------------------------------
+#
+# One shape wears the exited-agent signature without being a death: a crewmate
+# that reported a result and then ended its own session. Resuming that would put
+# a finished worker back onto finished work. The signature cannot see the
+# difference, so this pair of facts decides it, and BOTH are required:
+#   1. the last status line's verb is `done` or `failed`. Only those two report a
+#      RESULT. `needs-decision` and `blocked` mean the crew is PARKED awaiting
+#      firstmate, and a crew whose harness died while parked there is exactly the
+#      case worth reviving;
+#   2. state/<id>.agent-exit records a clean self-exit (`exit=0`) as its most
+#      recent line. A status log alone is not proof: bin/fm-watch.sh documents
+#      that a crew's log keeps showing a pre-validation `done:` leftover for the
+#      whole duration of a validation round, which is the exact state both
+#      2026-08-04 crews were in when they died.
+# Every uncertainty leaves the task REVIVABLE - a signalled exit, an absent file
+# (every task spawned before the instrumentation), an unreadable file, an
+# unparseable line. An unnecessary revival is recoverable; a refused revival
+# reproduces the original incident.
+# bin/fm-revive.sh's refusal and bin/fm-watch.sh's wake wording both call this,
+# so the script and the wake reason can never disagree about one crew.
+
+# fm_revive_clean_self_exit: 0 when the task's most recent recorded agent exit is
+# a clean 0. Anything else, including no record at all, returns 1.
+fm_revive_clean_self_exit() {  # <state-dir> <id>
+  local f=$1/$2.agent-exit line rc
+  [ -f "$f" ] && [ -r "$f" ] || return 1
+  line=$(grep -v '^[[:space:]]*$' "$f" 2>/dev/null | tail -1) || return 1
+  [ -n "$line" ] || return 1
+  case "$line" in
+    *exit=*) ;;
+    *) return 1 ;;
+  esac
+  rc=${line##*exit=}
+  rc=${rc%%[[:space:]]*}
+  [ "$rc" = 0 ]
+}
+
+# fm_revive_finished_worker: 0 when the task reported a result AND its agent then
+# exited cleanly on its own, i.e. this is a finished worker rather than a death.
+# Needs bin/fm-classify-lib.sh sourced for the status-line parsing it borrows.
+fm_revive_finished_worker() {  # <state-dir> <id>
+  local verb
+  verb=$(status_line_verb "$(last_status_line "$1/$2.status")")
+  case "$verb" in
+    done|failed) ;;
+    *) return 1 ;;
+  esac
+  fm_revive_clean_self_exit "$1" "$2"
 }
 
 # --- revival accounting -----------------------------------------------------

@@ -644,40 +644,71 @@ test_exited_agent_under_declared_pause_keeps_the_bounded_cadence() {
   pass "a declared pause with an exited agent keeps the bounded cadence and is never handed the revival instruction"
 }
 
-# --- exited agent after a TERMINAL status: an ordinary stale wake -------------
-# A crewmate that reported `done:` and then ended its own session leaves the same
-# agent-free pane and resume banner as one that died mid-run. Reviving it would
-# resume a finished worker onto finished work, so the wake drops the revival
-# wording and firstmate peeks and tears down as it did before.
-test_exited_agent_after_terminal_status_surfaces_as_a_plain_stale() {
-  local dir state fakebin out drain_out capture_file window key pane_hash sig pid
-  dir=$(make_case exited-after-terminal); state="$dir/state"; fakebin="$dir/fakebin"
-  out="$dir/watch.out"; drain_out="$dir/drain.out"; capture_file="$dir/pane.txt"
-  window="test:fm-finished"
+# --- finished worker vs still-revivable death: the same one-owner rule --------
+# A crewmate that reported a result and then ended its own session leaves the same
+# agent-free pane and resume banner as one that died mid-run, so the wake drops the
+# revival wording only for that pair of facts (bin/fm-revive-lib.sh's
+# fm_revive_finished_worker, the same predicate bin/fm-revive.sh refuses on).
+# Everything else keeps the revival instruction, including the exact 2026-08-04
+# shape: a pre-validation `done:` leftover still sitting as the last status line
+# when the harness died, with no clean-exit record to corroborate it.
+#
+# Drive one exited stale sighting and echo the watcher's output path.
+exited_stale_wake() {  # <case> <task> <last status line> <agent-exit line or empty>
+  local name=$1 task=$2 last_line=$3 exit_line=$4
+  local dir state fakebin out capture_file window key pane_hash sig pid
+  dir=$(make_case "$name"); state="$dir/state"; fakebin="$dir/fakebin"
+  out="$dir/watch.out"; capture_file="$dir/pane.txt"
+  window="test:fm-$task"
   printf 'Resume this session with: claude --resume 0199c0de\nclaw@mac firstmate %%' > "$capture_file"
-  printf 'window=%s\nkind=ship\nharness=claude\nbackend=tmux\n' "$window" > "$state/finished.meta"
-  printf 'done: shipped, PR merged\n' > "$state/finished.status"
-  sig=$(seen_sig "$state/finished.status"); printf '%s' "$sig" > "$state/.seen-finished_status"
+  printf 'window=%s\nkind=ship\nharness=claude\nbackend=tmux\n' "$window" > "$state/$task.meta"
+  printf '%s\n' "$last_line" > "$state/$task.status"
+  [ -z "$exit_line" ] || printf '%s\n' "$exit_line" > "$state/$task.agent-exit"
+  sig=$(seen_sig "$state/$task.status"); printf '%s' "$sig" > "$state/.seen-${task}_status"
   key=$(printf '%s' "$window" | tr ':/.' '___')
   pane_hash=$(hash_text "$(cat "$capture_file")")
   printf '%s' "$pane_hash" > "$state/.hash-$key"
   printf '1\n' > "$state/.count-$key"
-  export FM_FAKE_CREW_STATE='state: exited · source: pane · agent session exited (worktree intact); claude session 0199c0de resumable in place'
 
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$window" FM_FAKE_TMUX_CAPTURE="$capture_file" \
     FM_FAKE_TMUX_CURRENT_COMMAND=zsh \
+    FM_FAKE_CREW_STATE='state: exited · source: pane · agent session exited (worktree intact); claude session 0199c0de resumable in place' \
     FM_STATE_OVERRIDE="$state" FM_CREW_STATE_BIN="$fakebin/fm-crew-state.sh" FM_STALE_ESCALATE_SECS=999 FM_POLL=1 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
   pid=$!
-  wait_for_exit "$pid" 40 || fail "a finished crew whose session exited did not surface at all"
-  grep -F "stale: $window" "$out" >/dev/null || fail "the finished crew did not surface as a stale wake"
+  wait_for_exit "$pid" 40 || fail "$name: the exited crew never surfaced at all"
+  printf '%s\n' "$out"
+}
+
+test_exited_finished_worker_surfaces_as_a_plain_stale() {
+  local out
+  out=$(exited_stale_wake exited-finished finished 'done: shipped, PR merged' '2026-08-04T09:00:00Z exit=0')
+  grep -F "stale: test:fm-finished" "$out" >/dev/null || fail "the finished crew did not surface as a stale wake"
   grep -F "exited-agent" "$out" >/dev/null && fail "a finished worker was surfaced as a revival case"
   grep -F "fm-revive.sh" "$out" >/dev/null && fail "the wake told firstmate to resume a finished worker"
-  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$drain_out" 2>/dev/null || fail "drain after the finished-crew stale failed"
-  grep "$(printf '\tstale\t')" "$drain_out" | grep -F "$window" >/dev/null || fail "the finished-crew stale was not queued"
-  grep -F "fm-revive.sh" "$drain_out" >/dev/null && fail "the queued wake carried a revival instruction for a finished worker"
-  unset FM_FAKE_CREW_STATE
-  pass "an exited agent whose last status verb is terminal surfaces as an ordinary stale wake, with no revival wording"
+  pass "a crew that reported a result and then exited cleanly surfaces as an ordinary stale wake, with no revival wording"
+}
+
+test_exited_parked_or_unproven_crew_keeps_the_revival_instruction() {
+  local out
+  out=$(exited_stale_wake exited-parked-decision parked 'needs-decision: pick A or B' '2026-08-04T09:00:00Z exit=0')
+  grep -F "fm-revive.sh parked" "$out" >/dev/null \
+    || fail "a crew that died while parked at needs-decision: lost its revival instruction"
+
+  out=$(exited_stale_wake exited-parked-blocked held 'blocked: no credentials' '2026-08-04T09:00:00Z exit=0')
+  grep -F "fm-revive.sh held" "$out" >/dev/null \
+    || fail "a crew that died while parked at blocked: lost its revival instruction"
+
+  # The incident shape: a stale pre-validation done: leftover, agent signalled.
+  out=$(exited_stale_wake exited-signalled-done signalled 'done: shipped before the validation round' '2026-08-04T09:00:00Z exit=143')
+  grep -F "fm-revive.sh signalled" "$out" >/dev/null \
+    || fail "a signalled death behind a stale done: leftover lost its revival instruction"
+
+  # Every task spawned before the instrumentation has no exit record at all.
+  out=$(exited_stale_wake exited-unrecorded-done unrecorded 'done: shipped before the validation round' '')
+  grep -F "fm-revive.sh unrecorded" "$out" >/dev/null \
+    || fail "a death with no recorded exit status lost its revival instruction"
+  pass "a parked crew, a signalled death, and a death with no exit record all keep the in-place revival instruction"
 }
 
 # --- non-terminal stale, crew NOT provably working: surfaced immediately ------
@@ -1435,7 +1466,8 @@ test_wedge_escalation_resets_when_pane_becomes_active
 test_nonterminal_stale_not_working_surfaced
 test_exited_agent_stale_surfaces_immediately_with_revival
 test_exited_agent_under_declared_pause_keeps_the_bounded_cadence
-test_exited_agent_after_terminal_status_surfaces_as_a_plain_stale
+test_exited_finished_worker_surfaces_as_a_plain_stale
+test_exited_parked_or_unproven_crew_keeps_the_revival_instruction
 test_nonterminal_stale_paused_absorbed_then_resurfaced
 test_exited_declared_pause_is_bounded_but_live_gate_surfaces
 test_secondmate_paused_resurfaces_in_normal_mode

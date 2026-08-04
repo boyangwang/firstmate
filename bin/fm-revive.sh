@@ -16,11 +16,15 @@
 #     live agent (bin/fm-revive-lib.sh owns that two-fact test). Reviving a live
 #     crewmate is the worst outcome available here, so anything short of proof is
 #     a refusal;
-#   - a task whose last status line carries a TERMINAL verb (done, failed,
-#     needs-decision, blocked). A crewmate that reported one of those and then
-#     ended its own session leaves exactly the same endpoint signature as one that
-#     died mid-run, and resuming it would put a finished worker back onto finished
-#     work. bin/fm-classify-lib.sh owns the verb vocabulary read here;
+#   - a FINISHED worker: the task reported a result (a `done:` or `failed:` last
+#     status line) AND state/<id>.agent-exit records a clean `exit=0` self-exit.
+#     That pair wears the same endpoint signature as a death, and resuming it
+#     would put a finished worker back onto finished work. Both facts are
+#     required, and every uncertainty stays revivable: `needs-decision:` and
+#     `blocked:` mean the crew is PARKED awaiting firstmate (dying there is worth
+#     reviving), and a signalled, absent, or unreadable exit record is no proof
+#     of a clean finish. bin/fm-revive-lib.sh owns this rule and bin/fm-watch.sh
+#     reads the same one for its wake wording;
 #   - a task that has already been revived FM_REVIVE_MAX times (default 1). A
 #     second death on the same task is a real blocker for the captain, not another
 #     silent retry. The refusal records `blocked:` on the task's durable log so the
@@ -36,8 +40,8 @@
 #   2  nothing to revive (no exited-agent signature);
 #   3  revival budget spent (escalate to the captain);
 #   4  the relaunch was typed but no agent came back;
-#   5  refused: the task's last status line is terminal, so this is a finished
-#      worker rather than a death to revive;
+#   5  refused: the task reported a result and its agent then exited cleanly, so
+#      this is a finished worker rather than a death to revive;
 #   6  the relaunch could not be typed at all (the backend send failed); the
 #      session is still exited and no revival was spent;
 #   7  the agent came back but the follow-up steer did not land; resend it.
@@ -53,7 +57,7 @@ set -eu
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 case "${1:-}" in
@@ -113,16 +117,12 @@ if [ -z "$WT" ] || [ ! -d "$WT" ]; then
   exit 1
 fi
 
-# A worker that reported a terminal state and then ended its own session leaves
-# the SAME endpoint signature as one that died mid-run, so the signature alone
-# cannot separate the two. The status log can: a terminal verb means the work
-# reached a reported end, and resuming that session would put a finished worker
-# back onto finished work - worse than the bare stale wake this recovery replaced.
-# Checked before the lock, the endpoint read, and the counter, so a refusal here
-# touches neither the pane nor state/<id>.revivals.
-LAST_STATUS=$(last_status_line "$STATUS")
-if status_is_terminal_verb "$LAST_STATUS"; then
-  echo "refusing: task '$ID' last reported a terminal status ($LAST_STATUS); a session that ended after that is a finished worker, not a death to revive." >&2
+# The finished-worker exclusion (bin/fm-revive-lib.sh owns the rule, and
+# bin/fm-watch.sh's wake wording reads the same one). Checked before the lock,
+# the endpoint read, and the counter, so a refusal here touches neither the pane
+# nor state/<id>.revivals.
+if fm_revive_finished_worker "$STATE" "$ID"; then
+  echo "refusing: task '$ID' reported a result ($(last_status_line "$STATUS")) and its agent then exited cleanly on its own (exit=0 in state/$ID.agent-exit); that is a finished worker, not a session death." >&2
   echo "Peek the endpoint and tear it down, or reopen the task deliberately, instead of resuming a finished session onto finished work." >&2
   exit 5
 fi
@@ -204,9 +204,13 @@ COUNT=$(fm_revive_count_bump "$STATE" "$ID")
 # refuses on a revival that was never typed. Checked explicitly rather than left
 # to `set -e`, which would abort here with the adapter's own status and no record.
 if ! fm_backend_send_text_line "$BACKEND" "$TARGET" "$RESUME_CMD" "$LABEL"; then
-  fm_revive_count_set "$STATE" "$ID" "$PRIOR" || true
-  printf 'working: the exited worker session could not be revived - typing the resume command into %s failed, so no relaunch was attempted and the revival budget is untouched\n' "$TARGET" >> "$STATUS"
-  echo "error: could not type the resume command for '$ID' into $TARGET via backend '$BACKEND'; the session is still exited and no revival was spent" >&2
+  if fm_revive_count_set "$STATE" "$ID" "$PRIOR"; then
+    printf 'working: the exited worker session could not be revived - typing the resume command into %s failed, so no relaunch was attempted and the revival budget is untouched\n' "$TARGET" >> "$STATUS"
+    echo "error: could not type the resume command for '$ID' into $TARGET via backend '$BACKEND'; the session is still exited and no revival was spent" >&2
+  else
+    printf 'blocked: the exited worker session could not be revived - typing the resume command into %s failed AND the revival count could not be rolled back to %s, so this task may be refused as already revived\n' "$TARGET" "$PRIOR" >> "$STATUS"
+    echo "error: could not type the resume command for '$ID' into $TARGET via backend '$BACKEND', and restoring state/$ID.revivals to $PRIOR also failed; the recorded count now charges a relaunch that was never typed" >&2
+  fi
   exit 6
 fi
 
