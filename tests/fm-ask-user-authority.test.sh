@@ -35,8 +35,16 @@ test_owner_and_always_loaded_boundary() {
     "standing authority lost the accepted-contract boundary"
   assert_contains "$contract" 'never approves an ask-user Fix that would materially expand that product or engineering contract' \
     "standing authority lost the contract-expansion exception"
-  assert_contains "$contract" 'destructive, irreversible, and security-sensitive choices remain stronger captain boundaries' \
-    "contract expansion weakened stronger captain boundaries"
+  assert_contains "$contract" 'every ask-user finding that carries a genuine second side' \
+    "standing authority routes ask-user findings without the substance test"
+  assert_contains "$contract" 'whose alternative has no real benefit is not a decision' \
+    "standing authority no longer lets firstmate settle a no-second-side finding"
+  assert_contains "$contract" 'fixes the defect at the class level so it cannot recur' \
+    "no-second-side repair lost its class-level regression requirement"
+  assert_contains "$contract" 'A configured authority rule routes decisions and never substitutes for that substance test.' \
+    "standing authority still lets a routing rule stand in for the substance test"
+  assert_not_contains "$contract" 'the captain owns ask-user findings, PR merges' \
+    "standing authority reverted to routing every ask-user finding to the captain"
   assert_contains "$contract" 'Complexity alone is not expansion' \
     "standing authority incorrectly treats complexity as expansion"
   assert_contains "$contract" 'load `ask-user-authority`' \
@@ -49,8 +57,10 @@ test_owner_and_always_loaded_boundary() {
   assert_grep 'user-invocable: false' "$OWNER" "ask-user authority skill must be agent-only"
   assert_grep 'single owner of the decision procedure for ask-user findings' "$OWNER" \
     "ask-user authority skill does not declare ownership"
-  assert_grep 'With `yolo` off, every ask-user finding belongs to the captain' "$OWNER" \
-    "detailed procedure permits autonomous ask-user decisions with yolo off"
+  assert_grep 'the captain owns every ask-user finding that the substance test leaves as a genuine two-sided decision' "$OWNER" \
+    "detailed procedure lost the yolo-off routing rule for genuine decisions"
+  assert_no_grep 'With `yolo` off, every ask-user finding belongs to the captain' "$OWNER" \
+    "detailed procedure still routes every ask-user finding to the captain with yolo off"
   trigger_count=$(grep -Fc -- '- `ask-user-authority` -' "$AGENTS")
   [ "$trigger_count" -eq 1 ] || fail "ask-user-authority must have exactly one section 13 trigger, found $trigger_count"
   assert_no_grep 'Hi Bit' "$AGENTS" "AGENTS.md encoded an incident-specific authority rule"
@@ -80,6 +90,77 @@ test_repeated_same_theme_escalates_before_another_round() {
   assert_grep 'preserving a questionable abstraction rather than closing independent defects' "$OWNER" \
     "same-theme escalation lost its causal distinction"
   pass "repeated abstraction-preserving findings escalate before another fix round"
+}
+
+# The substance test is the fix for a routing rule applied as if it were the
+# whole test: firstmate mailed the captain findings whose only alternative was
+# shipping a known defect, because the project was `yolo` off.
+test_substance_test_precedes_the_routing_rule() {
+  assert_grep 'never decides whether a decision exists' "$OWNER" \
+    "a routing rule can still stand in for the substance test"
+  assert_grep 'before consulting the project' "$OWNER" \
+    "the substance test does not run before the configured authority"
+  assert_grep 'Ask whether the other side has a real benefit' "$OWNER" \
+    "the substance test lost its first question"
+  assert_grep 'the finding is not a decision: firstmate decides it' "$OWNER" \
+    "a finding with no second side is still escalated"
+  assert_grep 'repairs the defect at the class level so the same failure cannot recur' "$OWNER" \
+    "a no-second-side repair lost its class-level regression requirement"
+  assert_grep 'has no second side, so firstmate fixes it' "$OWNER" \
+    "the no-second-side scenario is missing"
+  pass "the substance test runs before the configured authority rule"
+}
+
+test_genuine_decision_reaches_the_captain_with_both_sides() {
+  assert_grep 'If both sides have a real benefit, the decision is genuinely the captain' "$OWNER" \
+    "a genuine two-sided decision no longer belongs to the captain"
+  assert_grep 'Present pros and cons for both sides with the concrete cost of each' "$OWNER" \
+    "a genuine decision can still be escalated without both sides"
+  assert_grep 'never a problem statement followed by a leading recommendation' "$OWNER" \
+    "the leading-recommendation escalation format is still permitted"
+  assert_grep 'pros and cons on both sides with the real cost of each' "$OWNER" \
+    "the five escalation elements lost the both-sides format"
+  assert_grep 'A trade-off with real cost on both sides is a genuine decision' "$OWNER" \
+    "the genuine two-sided decision scenario is missing"
+  pass "a genuine decision reaches the captain with both sides costed"
+}
+
+test_self_settling_draft_is_acted_on_not_asked() {
+  assert_grep 'Reread every draft escalation before sending it' "$OWNER" \
+    "the pre-send self-check is missing"
+  assert_grep 'a sentence that settles the question, the decision is already made' "$OWNER" \
+    "a self-settling draft can still be sent as a question"
+  assert_grep 'delete the question and act' "$OWNER" \
+    "the self-check states no corrective action"
+  pass "a self-settling draft escalation is acted on instead of asked"
+}
+
+# The risk carve-out is the one part of the escalation rule the substance test
+# never relaxes. Assert it term by term in BOTH tracked places so a later edit
+# that widens firstmate's autonomy cannot quietly drop a term while rewording
+# the rest.
+test_risk_carve_out_cannot_be_relaxed() {
+  local contract term
+  contract=$(approval_contract)
+
+  for term in destructive irreversible outward-facing security-sensitive; do
+    printf '%s\n' "$contract" | grep -Fqi -- "$term" \
+      || fail "AGENTS.md section 7 carve-out lost '$term'"
+    grep -Fqi -- "$term" "$OWNER" \
+      || fail "ask-user authority carve-out lost '$term'"
+  done
+
+  assert_contains "$contract" 'destructive, irreversible, outward-facing, and security-sensitive choices remain stronger captain boundaries under either posture' \
+    "section 7 carve-out no longer holds under both yolo postures"
+  assert_grep 'destructive, irreversible, outward-facing, and security-sensitive captain boundaries' "$AGENTS" \
+    "the section 1 cross-reference drifted from the section 7 carve-out"
+  assert_grep 'Destructive, irreversible, outward-facing, and security-sensitive choices always escalate regardless of this test and regardless of `yolo` posture' "$OWNER" \
+    "the substance test no longer exempts the risk carve-out"
+  assert_grep 'never what the substance test relaxes' "$OWNER" \
+    "the carve-out can be read as relaxed by the substance test"
+  assert_grep 'Destructive, irreversible, outward-facing, and genuinely security-sensitive choices always escalate' "$OWNER" \
+    "the authority steps lost the widened carve-out"
+  pass "the risk carve-out survives intact in both tracked places"
 }
 
 test_stronger_security_boundary_survives() {
@@ -154,6 +235,10 @@ test_owner_and_always_loaded_boundary
 test_concrete_required_defect_stays_autonomous
 test_continuous_monitoring_expansion_escalates
 test_repeated_same_theme_escalates_before_another_round
+test_substance_test_precedes_the_routing_rule
+test_genuine_decision_reaches_the_captain_with_both_sides
+test_self_settling_draft_is_acted_on_not_asked
+test_risk_carve_out_cannot_be_relaxed
 test_stronger_security_boundary_survives
 test_explicit_complex_architecture_stays_in_scope
 test_reviewer_labels_are_evidence_not_authority
