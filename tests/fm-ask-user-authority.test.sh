@@ -136,9 +136,9 @@ test_self_settling_draft_is_acted_on_not_asked() {
 }
 
 # The risk carve-out is the one part of the escalation rule the substance test
-# never relaxes. Assert it term by term in BOTH tracked places so a later edit
-# that widens firstmate's autonomy cannot quietly drop a term while rewording
-# the rest.
+# never relaxes. Assert it term by term in BOTH tracked places, and pin every
+# AGENTS.md cross-reference of it, so a later edit that widens firstmate's
+# autonomy cannot quietly drop a term while rewording the rest.
 test_risk_carve_out_cannot_be_relaxed() {
   local contract term
   contract=$(approval_contract)
@@ -154,6 +154,10 @@ test_risk_carve_out_cannot_be_relaxed() {
     "section 7 carve-out no longer holds under both yolo postures"
   assert_grep 'destructive, irreversible, outward-facing, and security-sensitive captain boundaries' "$AGENTS" \
     "the section 1 cross-reference drifted from the section 7 carve-out"
+  assert_grep 'Anything destructive, irreversible, outward-facing, or security-sensitive' "$AGENTS" \
+    "the section 9 captain-escalation list drifted from the section 7 carve-out"
+  assert_grep 'destructive actions, irreversible actions, outward-facing actions, or security-sensitive choices' "$AGENTS" \
+    "the away-mode carve-out drifted from the section 7 carve-out"
   assert_grep 'Destructive, irreversible, outward-facing, and security-sensitive choices always escalate regardless of this test and regardless of `yolo` posture' "$OWNER" \
     "the substance test no longer exempts the risk carve-out"
   assert_grep 'never what the substance test relaxes' "$OWNER" \
@@ -161,6 +165,24 @@ test_risk_carve_out_cannot_be_relaxed() {
   assert_grep 'Destructive, irreversible, outward-facing, and genuinely security-sensitive choices always escalate' "$OWNER" \
     "the authority steps lost the widened carve-out"
   pass "the risk carve-out survives intact in both tracked places"
+}
+
+# Declining a contract expansion is firstmate's call ONLY because the declined
+# expansion stays on the record. Without the filing proviso the bullet reads as
+# permission to make any contract-expanding finding silently disappear, which is
+# the opposite failure to the one the substance test fixes.
+test_declined_expansion_stays_on_the_record() {
+  assert_grep 'filed as its own tracked work item and what was done is stated' "$OWNER" \
+    "declining an expansion no longer has to leave a tracked record"
+  assert_grep 'Escalate instead when the answer might be yes' "$OWNER" \
+    "the declining-an-expansion bullet lost its adopt-side escalation trigger"
+  assert_grep 'This step governs adopting an expansion' "$OWNER" \
+    "step 5 no longer reconciles with the declining-an-expansion bullet"
+  assert_grep 'a material contract expansion being adopted under step 5' "$OWNER" \
+    "captain-facing escalation dropped the step 5 contract-expansion trigger"
+  assert_grep 'repeated same-theme findings under step 7' "$OWNER" \
+    "captain-facing escalation dropped the step 7 repeated-same-theme trigger"
+  pass "a declined contract expansion stays on the record and adopting one still escalates"
 }
 
 test_stronger_security_boundary_survives() {
@@ -239,6 +261,7 @@ test_substance_test_precedes_the_routing_rule
 test_genuine_decision_reaches_the_captain_with_both_sides
 test_self_settling_draft_is_acted_on_not_asked
 test_risk_carve_out_cannot_be_relaxed
+test_declined_expansion_stays_on_the_record
 test_stronger_security_boundary_survives
 test_explicit_complex_architecture_stays_in_scope
 test_reviewer_labels_are_evidence_not_authority
