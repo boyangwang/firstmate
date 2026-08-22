@@ -287,7 +287,7 @@ For a no-mistakes ship, trigger validation on the same worker after its implemen
 The task worker that starts a no-mistakes run drives the pipeline and owns every `no-mistakes axi run` and `no-mistakes axi respond` call through the next gate or outcome.
 Firstmate never invokes `no-mistakes axi respond` for a crew-owned run.
 
-An ask-user finding returns as `needs-decision`; firstmate decides every finding the substance test leaves with no genuine second side, decides the rest only when the configured authority permits, and otherwise escalates to the captain.
+An ask-user finding returns as `needs-decision`; firstmate decides every finding outside the stronger captain boundaries that the substance test leaves with no genuine second side, decides the rest only when the configured authority permits, and otherwise escalates to the captain.
 Send the same worker one exact decision naming the decision key, step, action, affected finding IDs, instructions where needed, and exact response command.
 Require the matching `resolved` event, forbid `--yes`, and require the worker to process every synchronous return until completion or a genuinely new escalation.
 Resume fleet supervision immediately after the decision lands.

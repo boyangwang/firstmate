@@ -158,6 +158,8 @@ test_risk_carve_out_cannot_be_relaxed() {
     "the section 9 captain-escalation list drifted from the section 7 carve-out"
   assert_grep 'destructive actions, irreversible actions, outward-facing actions, or security-sensitive choices' "$AGENTS" \
     "the away-mode carve-out drifted from the section 7 carve-out"
+  assert_grep 'decides every finding outside the stronger captain boundaries that the substance test leaves with no genuine second side' "$AGENTS" \
+    "the Validate needs-decision line lost its carve-out boundary"
   assert_grep 'Destructive, irreversible, outward-facing, and security-sensitive choices always escalate regardless of this test and regardless of `yolo` posture' "$OWNER" \
     "the substance test no longer exempts the risk carve-out"
   assert_grep 'never what the substance test relaxes' "$OWNER" \
