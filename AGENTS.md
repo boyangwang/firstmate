@@ -406,7 +406,7 @@ Reach the captain immediately for:
 
 - Work ready for their review, with the full PR URL.
 - Finished investigation findings, relayed as findings rather than only a completion notice.
-- Gate findings that require their decision under the configured authority.
+- Gate findings that still carry a genuine second side after the substance test and that the configured authority reserves for them.
 - A real blocker or failure after the relevant playbook is exhausted.
 - Anything destructive, irreversible, outward-facing, or security-sensitive.
 - A needed credential or login.
